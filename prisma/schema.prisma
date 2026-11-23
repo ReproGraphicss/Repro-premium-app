@@ -1,0 +1,111 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
+// enough when changing adapters.
+// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+datasource db {
+  provider = "sqlite"
+  url      = "file:dev.sqlite"
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+
+
+
+// lines below are written on 23/11/2026
+
+
+// Settings for the Premium connection (one row per store)
+model PremiumSettings {
+  shop           String  @id
+  encryptedToken String?
+  pricingRule    String  @default("markup") // "markup" or "margin"
+  pricingPercent Float   @default(40)
+  locationId     String?
+  templateSuffix String?
+}
+
+// One row per Premium style, e.g. 101CVC
+model PremiumStyle {
+  id               String    @id @default(cuid())
+  shop             String
+  style            String
+  title            String?
+  brand            String?
+  category         String?
+  rawJson          String?
+  status           String    @default("PENDING") // PENDING, FETCHED, IMPORTED, FAILED, REMOVED
+  lastError        String?
+  shopifyProductId String?
+  importedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([shop, style])
+}
+
+// One row per Premium SKU, e.g. A101CVC2BL-LS
+model PremiumVariant {
+  id               String  @id @default(cuid())
+  shop             String
+  sku              String
+  style            String
+  colour           String
+  size             String
+  cost             String
+  stock            Int     @default(0)
+  removed          Boolean @default(false)
+  shopifyVariantId String?
+  inventoryItemId  String?
+
+  @@unique([shop, sku])
+  @@index([shop, style])
+}
+
+// Bookmarks: "last time we checked stock / prices"
+model PremiumWatermark {
+  shop          String
+  feed          String
+  asOf          String?
+  lastSuccessAt DateTime?
+  lastError     String?
+
+  @@id([shop, feed])
+}
+
+// A record of every sync run, for the Activity screen
+model PremiumSyncLog {
+  id         String    @id @default(cuid())
+  shop       String
+  job        String
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  checked    Int       @default(0)
+  updated    Int       @default(0)
+  failed     Int       @default(0)
+  message    String?
+}
