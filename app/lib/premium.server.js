@@ -1,0 +1,188 @@
+// Talks to the Premium Apparel API and saves what it finds in our database.
+// ".server.js" means this file only ever runs on the server (never in the browser),
+// so it is safe to use the Premium token here.
+//
+// SAFETY: this file only sends GET requests. Premium's write endpoints
+// (for example POST /v1/orders) place REAL orders, so premiumGet() refuses anything else.
+import prisma from "../db.server";
+
+const BASE_URL = "https://api.premiumapparel.co.nz";
+const CATALOGUE_CACHE_MS = 5 * 60 * 1000; // keep the downloaded catalogue for 5 minutes
+const REQUEST_TIMEOUT_MS = 30_000; // the full catalogue is ~1.8 MB, give it time
+const RETRIES = 3; // after the first try: wait 1s, 2s, 4s
+
+// ---------- small helpers ----------
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Premium sends prices like "34.950000000000003". Turn that into "34.95".
+export function roundToCents(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return (Math.round(number * 100) / 100).toFixed(2);
+}
+
+// The token comes from .env for now. Step 3 (Settings screen) will add the
+// encrypted token saved in the database. Without a token Premium returns RRP incl. GST.
+function getToken() {
+  return process.env.PREMIUM_TOKEN || null;
+}
+
+// ---------- the only way this app calls Premium ----------
+
+// GET a Premium path, e.g. premiumGet("/v1/products").
+// Retries when Premium is busy (503 / other 5xx) or the network fails.
+export async function premiumGet(path, { method = "GET" } = {}) {
+  if (method !== "GET") {
+    throw new Error("Only GET requests to Premium are allowed (orders there are real).");
+  }
+
+  const headers = { Accept: "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let lastError;
+  for (let attempt = 0; attempt <= RETRIES; attempt++) {
+    if (attempt > 0) await sleep(1000 * 2 ** (attempt - 1));
+    try {
+      const response = await fetch(`${BASE_URL}${path}`, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (response.ok) return await response.json();
+
+      // 5xx = Premium is busy or timed out upstream → try again.
+      // 4xx = our request is wrong (bad token, bad filter) → trying again won't help.
+      lastError = new Error(`Premium replied ${response.status} for ${path}`);
+      if (response.status < 500) break;
+    } catch (error) {
+      // Network error or our own timeout. Never include headers here (they hold the token).
+      lastError = new Error(`Could not reach Premium for ${path}: ${error.message}`);
+    }
+  }
+  throw lastError;
+}
+
+// ---------- catalogue ----------
+
+let catalogueCache = { at: 0, byStyle: null };
+
+// Download the full catalogue (Premium can't filter /v1/products by style)
+// and return a Map: "101CVC" → style object.
+export async function getCatalogue({ fresh = false } = {}) {
+  const isFresh = Date.now() - catalogueCache.at < CATALOGUE_CACHE_MS;
+  if (!fresh && catalogueCache.byStyle && isFresh) return catalogueCache.byStyle;
+
+  const data = await premiumGet("/v1/products");
+  if (!Array.isArray(data?.products)) {
+    throw new Error("Premium's catalogue reply did not contain a products list");
+  }
+
+  const byStyle = new Map();
+  for (const product of data.products) {
+    if (product?.style) byStyle.set(String(product.style).trim().toUpperCase(), product);
+  }
+  catalogueCache = { at: Date.now(), byStyle };
+  return byStyle;
+}
+
+// Flatten one style into a simple list of SKUs (one per colour × size).
+export function variantsFromStyle(product) {
+  const variants = [];
+  for (const colour of product.colours ?? []) {
+    for (const size of colour.sizes ?? []) {
+      if (!size?.sku) continue;
+      variants.push({
+        sku: String(size.sku).trim(),
+        colour: colour.description || colour.name || "",
+        size: String(size.size ?? ""),
+        cost: roundToCents(size.price) ?? "0.00",
+        stock: Math.max(0, Number.parseInt(size.stock, 10) || 0),
+      });
+    }
+  }
+  return variants;
+}
+
+// ---------- save to the database ----------
+
+// Look up the given styles in Premium's catalogue and save them for this shop.
+// Found → FETCHED (or stays IMPORTED). Not found → FAILED.
+// Returns { fetched, failed, failedStyles }.
+export async function fetchStylesFromPremium(shop, styles) {
+  const catalogue = await getCatalogue();
+  const result = { fetched: 0, failed: 0, failedStyles: [] };
+
+  for (const rawStyle of styles) {
+    const style = String(rawStyle).trim().toUpperCase();
+    const product = catalogue.get(style);
+
+    if (!product) {
+      await prisma.premiumStyle.upsert({
+        where: { shop_style: { shop, style } },
+        create: { shop, style, status: "FAILED", lastError: "Style not found in Premium's catalogue" },
+        update: { status: "FAILED", lastError: "Style not found in Premium's catalogue" },
+      });
+      result.failed++;
+      result.failedStyles.push(style);
+      continue;
+    }
+
+    try {
+      await saveStyle(shop, style, product);
+      result.fetched++;
+    } catch (error) {
+      await prisma.premiumStyle.update({
+        where: { shop_style: { shop, style } },
+        data: { status: "FAILED", lastError: `Could not save: ${error.message}` },
+      }).catch(() => {});
+      result.failed++;
+      result.failedStyles.push(style);
+    }
+  }
+  return result;
+}
+
+// Save one style and its SKUs in a single transaction (all or nothing).
+async function saveStyle(shop, style, product) {
+  const variants = variantsFromStyle(product);
+  const skus = variants.map((v) => v.sku);
+
+  const existing = await prisma.premiumStyle.findUnique({
+    where: { shop_style: { shop, style } },
+  });
+  // An already-imported style keeps its IMPORTED status; we only refresh its data.
+  const status = existing?.status === "IMPORTED" ? "IMPORTED" : "FETCHED";
+
+  const styleData = {
+    title: product.title ?? null,
+    brand: product.brand ?? null,
+    category: product.category ?? null,
+    rawJson: JSON.stringify(product),
+    status,
+    lastError: null,
+  };
+
+  await prisma.$transaction([
+    prisma.premiumStyle.upsert({
+      where: { shop_style: { shop, style } },
+      create: { shop, style, ...styleData },
+      update: styleData,
+    }),
+    ...variants.map((v) =>
+      prisma.premiumVariant.upsert({
+        where: { shop_sku: { shop, sku: v.sku } },
+        create: { shop, style, ...v },
+        // Keep shopifyVariantId / inventoryItemId: they link to the Shopify product.
+        update: { style, colour: v.colour, size: v.size, cost: v.cost, stock: v.stock, removed: false },
+      }),
+    ),
+    // SKUs we saved before that are no longer in the full catalogue: flag, never delete.
+    prisma.premiumVariant.updateMany({
+      where: { shop, style, sku: { notIn: skus } },
+      data: { removed: true, stock: 0 },
+    }),
+  ]);
+}
