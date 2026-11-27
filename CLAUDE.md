@@ -75,8 +75,16 @@ Use `barcodes`, not the deprecated `ProductVariant.barcode`.
 
 - Base: `https://api.premiumapparel.co.nz`. Docs: `/docs`, spec: `/v1/openapi.json`,
   FAQ: `/docs/faq`, changelog: `/docs/changelog`.
-- Auth: `Authorization: Bearer <token>`. **No token yet** — without it, prices are RRP
-  incl. GST. With token: account price **ex GST**, one price per SKU, no quantity breaks.
+- Auth: `Authorization: Bearer <token>`. Without a token, prices are RRP incl. GST.
+  With token: account price **ex GST**, one price per SKU, no quantity breaks.
+  Token status (27 Nov 2026): **working token in `.env` as `PREMIUM_TOKEN`** (tested:
+  `/v1/products` and `/v1/prices` return 200 with account prices, e.g. 101CVC cost $7.30
+  vs RRP $24.95). Read-only status still to be confirmed with Premium. Master copy belongs
+  in a password manager. A 401 `invalid_token` means the token is wrong/expired (the code
+  after `onetimesecret.com/secret/` is a link ID, never the token). Restart
+  `shopify app dev` after changing `.env`.
+- Pricing decision open: cost × 1.40 gives $10.22 ex GST for 101CVC, well under RRP
+  ($24.95 incl GST ≈ $21.70 ex GST). Repro must choose the markup/margin before go-live.
 - `GET /v1/products` — full catalogue (~1.8 MB), `{ products: [ … ] }`. Cannot filter by
   style (`?style=` returns 400). With `since`: `{ as_of, count, products, removed_styles }`.
   Style fields: `style, title, brand, category, fabric, features, html_description,
@@ -109,6 +117,13 @@ default 40% markup, rounded to cents, ex GST. Inventory at a separate location
 and re-use variant IDs by SKU so a second import updates, never duplicates.
 Title, handle, description and photos are set only on first import (staff own them after).
 
+**`productSet` rule (important):** for list fields (variants, metafields, files, tags,
+collections) Shopify deletes anything not in the list. So on update we send EVERY variant
+(discontinued ones too) with its ID, and never send files, metafields, tags, title,
+description or status. `inventorySetQuantities` / `inventoryActivate` need an
+`@idempotent(key:)` directive from API 2026-04. Some Premium barcodes contain letters
+(e.g. `10W8J2LSM0`): only label 8/12/13/14-digit barcodes as GTIN.
+
 ## Progress
 
 Done:
@@ -117,16 +132,46 @@ Done:
 - Premium database tables migrated.
 - `app/lib/sheet-import.server.js` + `app/routes/app.upload.jsx` — sheet upload works
   (test-styles.csv: 4 codes, duplicates ignored). Menu link in `app/routes/app.jsx`.
+- **Fetch from Premium** (`app/lib/premium.server.js` + button) — GET-only client with
+  retry/backoff, 5-min catalogue cache, saves styles + SKUs, flags vanished SKUs as removed.
+  Tested on dev store: 3 fetched, FAKE999 FAILED ("not found"), 101CVC=30, 102=65,
+  1301=112 SKUs, no duplicates, sync log written.
+- **Import to Shopify — tested on the dev store (27 Nov 2026):** first import 3 created
+  (101CVC, 102, 1301 as DRAFT, 207 SKUs linked, supplier location created); after Fetch
+  with the real token, second import 3 updated with the SAME product IDs (101CVC =
+  10468145791041), cost $7.30 → price $10.22, no duplicates; a staff title edit was kept.
+  Fix found in testing: `premium.style` must be metafield type **`id`** (Shopify rule for
+  custom-ID lookups; `id` is unique automatically). Fetch now also refreshes IMPORTED
+  styles (they stay IMPORTED; click Import to push changes). Parts:
+  - `app/lib/premium-pricing.js` — markup/margin in whole cents (24.95 → 34.93 at 40%).
+  - `app/lib/premium-product.js` — builds `productSet` input (DRAFT, tag, `premium.style`
+    metafield, Colour × Size, exact SKUs, cost on inventory item, photos on create only).
+  - `app/lib/premium-import.server.js` — creates the supplier location and the unique
+    `premium.style` metafield definition, finds products with `productByIdentifier`,
+    sends `productSet`, sets stock on update, saves Shopify IDs, status IMPORTED.
+  - Import button + "Open in Shopify" link in `app.upload.jsx`.
+  - Scopes added: `write_inventory, read_locations, write_locations`. API version is now
+    2026-10 in `shopify.server.js` and `.graphqlrc.js`.
+  - Checks passed: 12 unit tests (`node --test app/lib/premium-pricing.test.js
+    app/lib/premium-product.test.js`), dry run on the 3 saved styles, all GraphQL
+    operations valid against the 2026-10 schema, lint and build clean.
+- Committed and pushed up to `f964565` (id-metafield fix). The Fetch change in
+  `app.upload.jsx` and these notes still need committing (27 Nov 2026).
 
 Next:
-1. **Fetch from Premium** button: `app/lib/premium.server.js` + fetch action in
-   `app.upload.jsx` (FAKE999 should become FAILED).
-2. Import to Shopify as draft: `premium-pricing.js`, `premium-product.js`,
-   `premium-import.server.js`; test that a second import keeps the same IDs.
-3. Settings screen (token encrypted, pricing rule, location, template).
-4. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
-5. Apparel product template on a duplicate theme (never the live theme).
-6. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
+1. Add `*.sqlite` to `.gitignore` (safety rule 5; `/prisma/dev.sqlite` is already ignored).
+2. Settings screen (token encrypted, pricing rule, location, template).
+3. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
+4. Apparel product template on a duplicate theme (never the live theme).
+5. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
+
+Go-live checks (don't forget):
+- Choose the real pricing rule (40% markup gives ~half of RRP).
+- Confirm with Premium that the token is read-only.
+- The app creates a location "Premium Apparel (supplier)" (NZ, fulfils online orders).
+  On the dev store it shows POS Pro (free there); check whether the live store would be
+  charged for POS Pro on a new location, and that this location fits Repro's shipping.
+- Delete leftover test products/definitions only with Farhan's OK.
 
 ## Reference docs (in Claude chat / claude.ai)
 

@@ -5,9 +5,10 @@ import { readStyleSheet } from "../lib/sheet-import.server";
 import { fetchStylesFromPremium } from "../lib/premium.server";
 import { importStylesToShopify } from "../lib/premium-import.server";
 
-// Styles the "Fetch from Premium" button looks up. IMPORTED ones are kept up to
-// date by the hourly jobs; REMOVED ones are skipped.
-const FETCHABLE = ["PENDING", "FAILED", "FETCHED"];
+// Styles the "Fetch from Premium" button looks up. IMPORTED ones are refreshed too
+// (they stay IMPORTED; click Import afterwards to push new prices/stock to Shopify).
+// REMOVED ones are skipped.
+const FETCHABLE = ["PENDING", "FAILED", "FETCHED", "IMPORTED"];
 // Styles the "Import to Shopify" button sends (IMPORTED = update the existing product).
 const IMPORTABLE = ["FETCHED", "IMPORTED"];
 
@@ -168,8 +169,9 @@ export default function UploadPage() {
 
       <s-section heading="2. Fetch from Premium">
         <s-paragraph>
-          Looks up every Pending, Failed or Fetched style in Premium&apos;s catalogue and saves its
-          colours, sizes, SKUs, prices and stock. This only reads from Premium.
+          Looks up every listed style (including imported ones) in Premium&apos;s catalogue and saves
+          its colours, sizes, SKUs, prices and stock. This only reads from Premium and does not
+          change Shopify. Click Import afterwards to update the Shopify products.
         </s-paragraph>
         <Form method="post">
           <input type="hidden" name="intent" value="fetch" />
