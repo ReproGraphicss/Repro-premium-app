@@ -104,6 +104,7 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
       removed: [...(stockFeed.removed ?? []), ...(priceFeed.removed ?? [])],
       pricing: { rule: settings?.pricingRule, percent: settings?.pricingPercent },
       repriceAll,
+      resendAll: full, // Full check: overwrite Shopify with Premium's numbers for every SKU
     });
 
     // 4. Shopify
@@ -135,7 +136,11 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
       `${s.checked} SKUs checked · ${s.stockChanged} stock changes · ${s.pricesChanged} price changes · ` +
       `${s.discontinued} discontinued` +
       (s.skipped ? ` · ${s.skipped} skipped (bad price from Premium)` : "") +
-      (full || !bookmarks.stock ? " (full check)" : "");
+      (full
+        ? ` (full check: stock re-sent for ${plan.stock.length} SKUs, prices for ${plan.prices.length})`
+        : !bookmarks.stock
+          ? " (first run: checked everything)"
+          : "");
     await prisma.premiumSyncLog.update({
       where: { id: log.id },
       data: {

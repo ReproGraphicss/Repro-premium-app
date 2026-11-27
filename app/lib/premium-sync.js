@@ -34,12 +34,24 @@ function toCost(value) {
  * @param {object}   [args.pricing]     { rule, percent } from Settings
  * @param {boolean}  [args.repriceAll]  true = send every imported price again
  *                                      (for "markup changed in Settings", later)
+ * @param {boolean}  [args.resendAll]   true = "Full check": send stock AND price for every
+ *                                      imported SKU in the feed, even if our database already
+ *                                      matches (fixes edits made directly in Shopify)
  * @returns {{ stock: object[], prices: object[], db: object[], summary: object }}
  *   stock:  [{ sku, inventoryItemId, quantity }]                 → Shopify inventory
  *   prices: [{ sku, productId, variantId, inventoryItemId, cost, price }] → Shopify prices
  *   db:     [{ sku, data }]                                         → PremiumVariant updates
  */
-export function planSync({ variants, stockItems = [], priceItems = [], removed = [], pricing = {}, repriceAll = false }) {
+export function planSync({
+  variants,
+  stockItems = [],
+  priceItems = [],
+  removed = [],
+  pricing = {},
+  repriceAll = false,
+  resendAll = false,
+}) {
+  if (resendAll) repriceAll = true;
   const rule = pricing.rule || DEFAULT_RULE;
   const percent = pricing.percent ?? DEFAULT_PERCENT;
 
@@ -70,13 +82,14 @@ export function planSync({ variants, stockItems = [], priceItems = [], removed =
     // Stock
     if (gone.has(sku)) {
       if (!v.removed || v.stock !== 0) summary.discontinued++;
-      if (v.stock !== 0) stock.push({ sku, inventoryItemId: v.inventoryItemId, quantity: 0 });
+      if (v.stock !== 0 || resendAll) stock.push({ sku, inventoryItemId: v.inventoryItemId, quantity: 0 });
       if (!v.removed) data.removed = true;
       if (v.stock !== 0) data.stock = 0;
     } else if (newStock.has(sku)) {
       const quantity = newStock.get(sku);
-      if (quantity !== v.stock || v.removed) {
-        stock.push({ sku, inventoryItemId: v.inventoryItemId, quantity });
+      const changed = quantity !== v.stock || v.removed;
+      if (changed || resendAll) stock.push({ sku, inventoryItemId: v.inventoryItemId, quantity });
+      if (changed) {
         data.stock = quantity;
         if (v.removed) data.removed = false; // back in Premium's feed
         summary.stockChanged++;
@@ -97,8 +110,10 @@ export function planSync({ variants, stockItems = [], priceItems = [], removed =
             cost,
             price: calculatePrice(cost, rule, percent),
           });
-          if (costChanged) data.cost = cost;
-          summary.pricesChanged++;
+          if (costChanged) {
+            data.cost = cost;
+            summary.pricesChanged++; // only real cost changes; re-sent prices aren't "changes"
+          }
         } catch {
           summary.skipped++; // bad cost: never send a $0 price
         }

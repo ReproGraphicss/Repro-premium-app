@@ -4,6 +4,7 @@ import prisma from "../db.server";
 import { readStyleSheet } from "../lib/sheet-import.server";
 import { fetchStylesFromPremium } from "../lib/premium.server";
 import { importStylesToShopify } from "../lib/premium-import.server";
+import { runPremiumSync } from "../lib/premium-sync.server";
 
 // Styles the "Fetch from Premium" button looks up. IMPORTED ones are refreshed too
 // (they stay IMPORTED; click Import afterwards to push new prices/stock to Shopify).
@@ -20,7 +21,13 @@ export const loader = async ({ request }) => {
     orderBy: { createdAt: "desc" },
     take: 100,
   });
-  return { styles };
+  // Last stock/price sync (button or hourly timer), shown in section 4
+  const lastSync = await prisma.premiumSyncLog.findFirst({
+    where: { shop: session.shop, job: "sync" },
+    orderBy: { startedAt: "desc" },
+    select: { startedAt: true, finishedAt: true, message: true },
+  });
+  return { styles, lastSync };
 };
 
 // ACTION = runs on the server when the form is submitted (like app.post in Express)
@@ -29,12 +36,18 @@ export const action = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const form = await request.formData();
 
-  // Three forms post here. The fetch and import forms send a hidden field "intent".
+  // Several forms post here. All except the sheet upload send a hidden field "intent".
   if (form.get("intent") === "fetch") {
     return fetchAction(session.shop);
   }
   if (form.get("intent") === "import") {
     return importAction(admin, session.shop);
+  }
+  if (form.get("intent") === "sync") {
+    return runPremiumSync(admin, session.shop); // only what Premium changed
+  }
+  if (form.get("intent") === "fullSync") {
+    return runPremiumSync(admin, session.shop, { full: true }); // re-send everything
   }
 
   const file = form.get("sheet");
@@ -139,7 +152,7 @@ const adminProductUrl = (gid) => `shopify://admin/products/${gid.split("/").pop(
 
 // The React component = what the admin sees
 export default function UploadPage() {
-  const { styles } = useLoaderData();
+  const { styles, lastSync } = useLoaderData();
   const result = useActionData();
   const navigation = useNavigation();
   const busy = navigation.state === "submitting";
@@ -147,7 +160,9 @@ export default function UploadPage() {
   const intent = busy ? navigation.formData?.get("intent") : null;
   const fetching = intent === "fetch";
   const importing = intent === "import";
-  const uploading = busy && !fetching && !importing;
+  const syncing = intent === "sync" || intent === "fullSync";
+  const uploading = busy && !fetching && !importing && !syncing;
+  const importedCount = styles.filter((s) => s.status === "IMPORTED").length;
   const importableCount = styles.filter((s) => IMPORTABLE.includes(s.status)).length;
 
   return (
@@ -195,7 +210,35 @@ export default function UploadPage() {
         </Form>
       </s-section>
 
-      <s-section heading={`4. Styles in the list (${styles.length})`}>
+      <s-section heading="4. Keep stock and prices up to date">
+        <s-paragraph>
+          <strong>Sync now</strong> sends only what Premium changed since the last sync (the hourly
+          job does the same). <strong>Full check</strong> re-sends stock and price for every imported
+          product — use it after changing the markup, or if something was edited in Shopify by hand.
+        </s-paragraph>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Form method="post">
+            <input type="hidden" name="intent" value="sync" />
+            <button type="submit" disabled={busy || importedCount === 0}>
+              {intent === "sync" ? "Syncing…" : "Sync now"}
+            </button>
+          </Form>
+          <Form method="post">
+            <input type="hidden" name="intent" value="fullSync" />
+            <button type="submit" disabled={busy || importedCount === 0}>
+              {intent === "fullSync" ? "Checking everything…" : "Full check"}
+            </button>
+          </Form>
+        </div>
+        <s-paragraph>
+          Last sync:{" "}
+          {lastSync
+            ? `${new Date(lastSync.startedAt).toLocaleString()} — ${lastSync.message ?? "still running…"}`
+            : "never"}
+        </s-paragraph>
+      </s-section>
+
+      <s-section heading={`5. Styles in the list (${styles.length})`}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
             <tr style={{ textAlign: "left" }}>

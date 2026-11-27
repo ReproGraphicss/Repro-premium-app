@@ -74,6 +74,20 @@ test("missing or zero prices from Premium are ignored (never a $0 price)", () =>
   assert.deepEqual(plan.prices, []);
 });
 
+test("resendAll (Full check) re-sends stock and price even when our database matches", () => {
+  const plan = planSync({
+    variants,
+    stockItems: [{ sku: "A-BL-S", stock: 10 }, { sku: "A-BL-M", stock: 0 }],
+    priceItems: [{ sku: "A-BL-S", price: "7.3" }],
+    removed: ["A-WH-S"],
+    resendAll: true,
+  });
+  assert.deepEqual(plan.stock.map((s) => [s.sku, s.quantity]), [["A-BL-S", 10], ["A-BL-M", 0], ["A-WH-S", 0]]);
+  assert.deepEqual(plan.prices.map((p) => [p.sku, p.price]), [["A-BL-S", "10.22"], ["A-BL-M", "10.22"]]);
+  assert.equal(plan.summary.stockChanged, 0); // nothing actually changed in Premium
+  assert.deepEqual(plan.db, [{ sku: "A-WH-S", data: { removed: true, stock: 0 } }]);
+});
+
 test("repriceAll sends every imported price with the new markup (for Settings, later)", () => {
   const plan = planSync({ variants, repriceAll: true, pricing: { rule: "markup", percent: 50 } });
   assert.deepEqual(plan.prices.map((p) => p.price), ["10.95", "10.95", "10.95"]);

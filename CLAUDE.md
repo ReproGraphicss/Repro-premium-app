@@ -176,17 +176,37 @@ Done:
   not contain the token, the app uses source "settings"), markup change + Import updated
   the 3 products (0 created · 3 updated). Markup is back at 40%. `.env` still has
   PREMIUM_TOKEN as a backup.
+- **Stock/price sync — tested on the dev store (27 Nov 2026):**
+  - `app/lib/premium-sync.js` (pure planner, tests) — only imported SKUs; missing from a
+    `since` reply = unchanged; `removed` = stock 0 + flag, never delete; `resendAll`
+    (Full check) re-sends every SKU; `repriceAll` ready for auto-reprice.
+  - `app/lib/premium-sync.server.js` — `runPremiumSync(admin, shop, { full })`: bookmarks
+    in `PremiumWatermark` ("stock", "prices"), `/v1/stock` + `/v1/prices?since=`, Shopify
+    stock via `inventorySetQuantities`, price + cost via `productVariantsBulkUpdate`, DB,
+    bookmarks saved ONLY after full success, `PremiumSyncLog` job "sync", per-shop lock.
+  - Buttons on the styles page: **Sync now** (only Premium's changes) and **Full check**
+    (overwrites hand edits in Shopify, reprices with the current markup) + "Last sync".
+  - `app/routes/cron.premium.jsx` — `POST /cron/premium` with
+    `Authorization: Bearer <CRON_SECRET>` (`.env`); GET → 405, wrong/no secret → 401;
+    uses `unauthenticated.admin(shop)` for every shop with imported products.
+  - Tests passed: first sync 207 checked; a hand edit in Shopify (stock 5) was ignored by
+    Sync now and fixed by Full check (back to 113, prices back to $10.22); cron URL with
+    the real secret → HTTP 200 "207 SKUs checked". Feed facts: full feed = 15,142 SKUs
+    (~3 MB, <1 s); `since=<as_of>` right after returns 0. 34 tests.
 
 Next:
-1. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
+1. Schedule `POST /cron/premium` every hour once the app is hosted (Hostinger cron or
+   an external scheduler), with CRON_SECRET in the server's environment variables.
 2. Later (Farhan, 27 Nov 2026 — not urgent): saving a new markup % in Settings should
    reprice ALL imported products in Shopify automatically (no extra Import click).
-   Likely approach: after Save settings, run the same price update the hourly job uses.
+   Approach: after Save settings, call `runPremiumSync(admin, shop, { repriceAll: true })`
+   (until then: click Full check).
 3. Apparel product template on a duplicate theme (never the live theme).
 4. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
 
 Go-live checks (don't forget):
-- Set the real markup % in Settings (rule decided: cost + markup %).
+- Set the real markup % in Settings (rule decided: cost + markup %), then Full check.
+- Server needs the same `ENCRYPTION_KEY` and a `CRON_SECRET` (copies in password manager).
 - **Still open:** confirm with Premium that the token is read-only.
 - No new locations, POS Pro or paid add-ons on the live store; pick an existing location.
 - Dev store test records (the 3 test products and the "Premium Apparel (supplier)"
