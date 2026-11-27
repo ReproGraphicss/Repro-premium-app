@@ -20,7 +20,7 @@ const MAX_VARIANTS_PER_PAGE = 250;
 // ---------- small GraphQL helpers ----------
 
 // Runs an Admin GraphQL request and returns `data`. Throws a readable error on failure.
-async function gql(admin, query, variables = {}) {
+export async function gql(admin, query, variables = {}) {
   let json;
   try {
     const response = await admin.graphql(query, { variables });
@@ -36,7 +36,7 @@ async function gql(admin, query, variables = {}) {
   return json.data;
 }
 
-function throwUserErrors(what, userErrors) {
+export function throwUserErrors(what, userErrors) {
   if (userErrors?.length) {
     throw new Error(`${what}: ${userErrors.map((e) => `${(e.field || []).join(".")} ${e.message}`.trim()).join("; ")}`);
   }
@@ -209,7 +209,7 @@ async function productSet(admin, input, productId) {
 }
 
 // Supplier stock is the truth, so we overwrite (changeFromQuantity: null = no compare check).
-async function setStock(admin, locationId, items) {
+export async function setStock(admin, locationId, items) {
   for (let i = 0; i < items.length; i += 250) {
     const batch = items.slice(i, i + 250);
     const data = await gql(
