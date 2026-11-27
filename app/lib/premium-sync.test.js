@@ -1,0 +1,81 @@
+// Run with:  node --test app/lib/premium-sync.test.js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { planSync } from "./premium-sync.js";
+
+// Our saved, imported SKUs (shopifyProductId is attached from PremiumStyle by the caller)
+const variants = [
+  { sku: "A-BL-S", cost: "7.30", stock: 10, removed: false, shopifyProductId: "P1", shopifyVariantId: "V1", inventoryItemId: "I1" },
+  { sku: "A-BL-M", cost: "7.30", stock: 0, removed: false, shopifyProductId: "P1", shopifyVariantId: "V2", inventoryItemId: "I2" },
+  { sku: "A-WH-S", cost: "7.30", stock: 5, removed: false, shopifyProductId: "P1", shopifyVariantId: "V3", inventoryItemId: "I3" },
+  { sku: "NOT-IMPORTED", cost: "5.00", stock: 1, removed: false }, // fetched but never imported
+];
+
+test("nothing changed → nothing to do", () => {
+  const plan = planSync({ variants, stockItems: [{ sku: "A-BL-S", stock: 10 }], priceItems: [{ sku: "A-BL-S", price: "7.3" }] });
+  assert.deepEqual(plan.stock, []);
+  assert.deepEqual(plan.prices, []);
+  assert.deepEqual(plan.db, []);
+  assert.equal(plan.summary.checked, 3);
+});
+
+test("stock change is planned for Shopify and the database", () => {
+  const plan = planSync({ variants, stockItems: [{ sku: "A-BL-S", stock: 4 }, { sku: "A-BL-M", stock: "12" }] });
+  assert.deepEqual(plan.stock, [
+    { sku: "A-BL-S", inventoryItemId: "I1", quantity: 4 },
+    { sku: "A-BL-M", inventoryItemId: "I2", quantity: 12 },
+  ]);
+  assert.deepEqual(plan.db, [
+    { sku: "A-BL-S", data: { stock: 4 } },
+    { sku: "A-BL-M", data: { stock: 12 } },
+  ]);
+  assert.equal(plan.summary.stockChanged, 2);
+});
+
+test("cost change → new price with markup, cost saved", () => {
+  const plan = planSync({ variants, priceItems: [{ sku: "A-BL-S", price: "8.000000000001" }], pricing: { rule: "markup", percent: 40 } });
+  assert.deepEqual(plan.prices, [
+    { sku: "A-BL-S", productId: "P1", variantId: "V1", inventoryItemId: "I1", cost: "8.00", price: "11.20" },
+  ]);
+  assert.deepEqual(plan.db, [{ sku: "A-BL-S", data: { cost: "8.00" } }]);
+});
+
+test("SKUs missing from the reply are unchanged, not removed", () => {
+  const plan = planSync({ variants, stockItems: [], priceItems: [] });
+  assert.equal(plan.stock.length + plan.prices.length + plan.db.length, 0);
+});
+
+test("discontinued SKU → stock 0 and flagged, never deleted, price left alone", () => {
+  const plan = planSync({ variants, removed: ["A-WH-S"], priceItems: [{ sku: "A-WH-S", price: "9.99" }] });
+  assert.deepEqual(plan.stock, [{ sku: "A-WH-S", inventoryItemId: "I3", quantity: 0 }]);
+  assert.deepEqual(plan.db, [{ sku: "A-WH-S", data: { removed: true, stock: 0 } }]);
+  assert.deepEqual(plan.prices, []);
+  assert.equal(plan.summary.discontinued, 1);
+});
+
+test("removed list can hold objects too", () => {
+  const plan = planSync({ variants, removed: [{ sku: "A-WH-S" }] });
+  assert.equal(plan.stock[0].sku, "A-WH-S");
+});
+
+test("a discontinued SKU that comes back is un-flagged", () => {
+  const back = variants.map((v) => (v.sku === "A-WH-S" ? { ...v, removed: true, stock: 0 } : v));
+  const plan = planSync({ variants: back, stockItems: [{ sku: "A-WH-S", stock: 7 }] });
+  assert.deepEqual(plan.db, [{ sku: "A-WH-S", data: { stock: 7, removed: false } }]);
+});
+
+test("SKUs that were never imported are ignored", () => {
+  const plan = planSync({ variants, stockItems: [{ sku: "NOT-IMPORTED", stock: 99 }], priceItems: [{ sku: "OTHER", price: "1" }] });
+  assert.equal(plan.stock.length + plan.prices.length + plan.db.length, 0);
+});
+
+test("missing or zero prices from Premium are ignored (never a $0 price)", () => {
+  const plan = planSync({ variants, priceItems: [{ sku: "A-BL-S", price: "0" }, { sku: "A-BL-M", price: null }] });
+  assert.deepEqual(plan.prices, []);
+});
+
+test("repriceAll sends every imported price with the new markup (for Settings, later)", () => {
+  const plan = planSync({ variants, repriceAll: true, pricing: { rule: "markup", percent: 50 } });
+  assert.deepEqual(plan.prices.map((p) => p.price), ["10.95", "10.95", "10.95"]);
+  assert.deepEqual(plan.db, []); // costs didn't change
+});

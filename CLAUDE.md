@@ -159,17 +159,29 @@ Done:
     scopes). API version 2026-10 in `shopify.server.js` and `.graphqlrc.js`.
   - Tests: `node --test app/lib/crypto.server.test.js app/lib/premium-pricing.test.js
     app/lib/premium-product.test.js` (18 tests).
-- **Location change (27 Nov 2026, code done, NOT yet re-tested on dev store):** the first
-  version created a "Premium Apparel (supplier)" location (it showed POS Pro). Replaced by
-  "use an existing location" and `write_locations` removed. The old auto-saved location
-  ID was cleared in the dev DB. To re-test: approve the scope change, delete the 3 test
-  products and the supplier location, import again (stock should land on "Shop location").
+- **Location change — tested on the dev store (27 Nov 2026):** the first version created
+  a "Premium Apparel (supplier)" location (it showed POS Pro). Replaced by "use an existing
+  location" and `write_locations` removed. Old test products and the supplier location
+  were deleted (Farhan's OK); re-import gave 3 created (101CVC = 10468255760449, 102 =
+  10468255957057, 1301 = 10468256284737), all 207 SKUs linked, stock on "Shop location",
+  no location saved in settings (primary used). Committed as `538ae90`.
 - `.gitignore` now ignores `*.sqlite` anywhere. `app/lib/crypto.server.js` (AES-256-GCM,
   key `ENCRYPTION_KEY` in `.env`) done with tests — Settings step 3a.
+- **Settings screen (3b + 3c) — tested on the dev store, committed `d4168a9`:** `app/routes/app.settings.jsx`
+  (menu link "Settings"): save token (tested read-only with Premium first, stored
+  encrypted, never shown), Test connection, Remove saved token, markup % with live
+  preview, existing-location dropdown, template name. Token order: Settings → `.env` →
+  none (`app/lib/premium-token.server.js`); per-token catalogue cache. 23 tests.
+  Tested 27 Nov 2026: token saved in Settings (stored as `v1:…`, the stored text does
+  not contain the token, the app uses source "settings"), markup change + Import updated
+  the 3 products (0 created · 3 updated). Markup is back at 40%. `.env` still has
+  PREMIUM_TOKEN as a backup.
 
 Next:
-1. Settings screen: 3a crypto helper done; 3b token from Settings in premium.server.js; 3c settings page (token, test connection, markup %, existing-location dropdown, template); 3d test.
-2. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
+1. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
+2. Later (Farhan, 27 Nov 2026 — not urgent): saving a new markup % in Settings should
+   reprice ALL imported products in Shopify automatically (no extra Import click).
+   Likely approach: after Save settings, run the same price update the hourly job uses.
 3. Apparel product template on a duplicate theme (never the live theme).
 4. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
 
