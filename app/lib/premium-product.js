@@ -13,6 +13,9 @@ import { calculatePrice, DEFAULT_PERCENT, DEFAULT_RULE } from "./premium-pricing
 
 export const PREMIUM_TAG = "Premium Apparel";
 export const STYLE_METAFIELD = { namespace: "premium", key: "style" };
+// Shopify can only look products up by a "custom ID" metafield of type `id`
+// (automatically unique, so two products can never share a style code).
+export const STYLE_METAFIELD_TYPE = "id";
 const COLOUR = "Colour";
 const SIZE = "Size";
 
@@ -166,7 +169,7 @@ export function buildProductSetInput({
       productType: style.category || raw.category || "",
       status: "DRAFT",
       tags: [PREMIUM_TAG],
-      metafields: [{ ...STYLE_METAFIELD, type: "single_line_text_field", value: style.style }],
+      metafields: [{ ...STYLE_METAFIELD, type: STYLE_METAFIELD_TYPE, value: style.style }],
       files: imageFiles(raw, style),
       ...(templateSuffix ? { templateSuffix } : {}),
     });

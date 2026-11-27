@@ -42,7 +42,7 @@ test("first import: draft, tagged, metafield, options, exact SKUs, 40% price", (
   assert.equal(isCreate, true);
   assert.equal(input.status, "DRAFT");
   assert.deepEqual(input.tags, [PREMIUM_TAG]);
-  assert.deepEqual(input.metafields, [{ namespace: "premium", key: "style", type: "single_line_text_field", value: "TEST1" }]);
+  assert.deepEqual(input.metafields, [{ namespace: "premium", key: "style", type: "id", value: "TEST1" }]);
   assert.deepEqual(input.productOptions.map((o) => o.name), ["Colour", "Size"]);
   assert.deepEqual(input.productOptions[0].values.map((v) => v.name), ["Black", "White"]); // Premium order
   assert.deepEqual(input.variants.map((v) => v.sku), ["ATEST1BL-S", "ATEST1BL-M", "ATEST1WH-S"]);

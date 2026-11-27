@@ -10,7 +10,7 @@
 //   6. save the Shopify IDs in our database
 import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
-import { buildProductSetInput, STYLE_METAFIELD } from "./premium-product.js";
+import { buildProductSetInput, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
 
 export const SUPPLIER_LOCATION_NAME = "Premium Apparel (supplier)";
 const MAX_VARIANTS_PER_PAGE = 250;
@@ -80,25 +80,30 @@ export async function ensureSupplierLocation(admin, shop) {
   return location.id;
 }
 
-// Makes sure `premium.style` is a product metafield definition with unique values,
-// so Shopify can find a product by style code (and refuses two products with the same style).
+// Makes sure `premium.style` is a product metafield definition of type `id`.
+// Shopify only allows "find product by custom ID" (productByIdentifier / productSet
+// identifier) on `id` metafields, and `id` values are automatically unique, so Shopify
+// itself refuses two products with the same style code.
 export async function ensureStyleMetafieldDefinition(admin) {
   const data = await gql(
     admin,
     `#graphql
     query PremiumStyleDefinition($namespace: String!, $key: String!) {
       metafieldDefinitions(first: 1, ownerType: PRODUCT, namespace: $namespace, key: $key) {
-        nodes { id capabilities { uniqueValues { enabled } } }
+        nodes { id name type { name } }
       }
     }`,
     STYLE_METAFIELD,
   );
   const existing = data.metafieldDefinitions.nodes[0];
   if (existing) {
-    if (!existing.capabilities?.uniqueValues?.enabled) {
+    if (existing.type?.name !== STYLE_METAFIELD_TYPE) {
+      // A definition's type can't be changed, and deleting Shopify records is the
+      // merchant's call (CLAUDE.md rule 8), so we stop and explain instead.
       throw new Error(
-        'The product metafield "premium.style" exists but is not set to unique values. ' +
-          "Turn on 'Unique values' for it in Settings → Custom data → Products.",
+        `The product metafield "premium.style" exists with type "${existing.type?.name}", ` +
+          `but it must be type "${STYLE_METAFIELD_TYPE}". In Shopify admin go to Settings → ` +
+          `Metafields and metaobjects → Products → "${existing.name}" → Delete definition, then import again.`,
       );
     }
     return existing.id;
@@ -118,9 +123,8 @@ export async function ensureStyleMetafieldDefinition(admin) {
         name: "Premium style",
         description: "Premium Apparel style code (set by the Repro Premium app – do not change)",
         ...STYLE_METAFIELD,
-        type: "single_line_text_field",
+        type: STYLE_METAFIELD_TYPE, // `id` = unique automatically
         ownerType: "PRODUCT",
-        capabilities: { uniqueValues: { enabled: true } },
       },
     },
   );
