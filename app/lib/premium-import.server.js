@@ -2,17 +2,19 @@
 // second import (same product and variant IDs, never duplicates).
 //
 // Flow per style:
-//   1. make sure the supplier location and the unique `premium.style` metafield exist (once)
+//   1. pick the stock location (an EXISTING one) and make sure the `premium.style` metafield exists
 //   2. look the product up in Shopify by `premium.style` (Shopify is the source of truth)
 //   3. build the productSet input with premium-product.js, using Shopify's variant IDs by SKU
 //   4. send productSet (create = DRAFT + stock; update = prices, cost, SKUs, barcodes)
-//   5. on update, also set stock at the supplier location
+//   5. on update, also set stock at that location
 //   6. save the Shopify IDs in our database
+//
+// The app never creates or changes locations (decided 27 Nov 2026: no new locations,
+// POS Pro or extra subscriptions on the live store). It only has read_locations.
 import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
 import { buildProductSetInput, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
 
-export const SUPPLIER_LOCATION_NAME = "Premium Apparel (supplier)";
 const MAX_VARIANTS_PER_PAGE = 250;
 
 // ---------- small GraphQL helpers ----------
@@ -42,42 +44,30 @@ function throwUserErrors(what, userErrors) {
 
 // ---------- one-time setup ----------
 
-// Finds (or creates) the "Premium Apparel (supplier)" location and saves its ID in PremiumSettings.
-export async function ensureSupplierLocation(admin, shop) {
+// Returns the EXISTING location that holds Premium stock: the one chosen in Settings,
+// or (if none is chosen) the store's primary location. Never creates a location.
+// If the chosen one was deleted or deactivated we stop, instead of silently using another.
+export async function resolveStockLocation(admin, chosenLocationId = null) {
   const data = await gql(
     admin,
     `#graphql
-    query PremiumLocations {
-      locations(first: 50, includeInactive: true) { nodes { id name isActive } }
+    query PremiumStockLocation($id: ID) {
+      location(id: $id) { id name isActive }
     }`,
+    { id: chosenLocationId }, // no id = Shopify returns the primary location
   );
-  let location = data.locations.nodes.find((l) => l.name === SUPPLIER_LOCATION_NAME);
-  if (location && !location.isActive) {
-    throw new Error(`The location "${SUPPLIER_LOCATION_NAME}" is deactivated. Reactivate it in Settings → Locations.`);
-  }
-
+  const location = data.location;
   if (!location) {
-    const created = await gql(
-      admin,
-      `#graphql
-      mutation PremiumLocationAdd($input: LocationAddInput!) {
-        locationAdd(input: $input) {
-          location { id name }
-          userErrors { field message }
-        }
-      }`,
-      { input: { name: SUPPLIER_LOCATION_NAME, fulfillsOnlineOrders: true, address: { countryCode: "NZ" } } },
+    throw new Error(
+      chosenLocationId
+        ? "The stock location chosen in Premium settings no longer exists. Choose another one in Settings."
+        : "Could not find the store's primary location.",
     );
-    throwUserErrors("Could not create the supplier location", created.locationAdd.userErrors);
-    location = created.locationAdd.location;
   }
-
-  await prisma.premiumSettings.upsert({
-    where: { shop },
-    create: { shop, locationId: location.id },
-    update: { locationId: location.id },
-  });
-  return location.id;
+  if (!location.isActive) {
+    throw new Error(`The stock location "${location.name}" is deactivated. Choose an active one in Settings.`);
+  }
+  return location;
 }
 
 // Makes sure `premium.style` is a product metafield definition of type `id`.
@@ -174,7 +164,7 @@ async function findProductByStyle(admin, style, locationId) {
       id: v.id,
       sku: v.sku,
       inventoryItemId: v.inventoryItem?.id,
-      // null = not stocked at the supplier location yet
+      // null = not stocked at the stock location yet
       available: v.inventoryItem?.inventoryLevel ? (v.inventoryItem.inventoryLevel.quantities[0]?.quantity ?? 0) : null,
     })),
   };
@@ -231,7 +221,7 @@ async function setStock(admin, locationId, items) {
   }
 }
 
-// Starts tracking stock at the supplier location for a variant that isn't stocked there yet.
+// Starts tracking stock at the stock location for a variant that isn't stocked there yet.
 async function activateStock(admin, locationId, inventoryItemId, available) {
   const data = await gql(
     admin,
@@ -313,9 +303,9 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const pricing = { rule: settings?.pricingRule, percent: settings?.pricingPercent };
   const templateSuffix = settings?.templateSuffix || null;
 
-  // One-time setup (cheap to re-check each run)
+  // Checks before importing (cheap to re-check each run)
   await ensureStyleMetafieldDefinition(admin);
-  const locationId = await ensureSupplierLocation(admin, shop);
+  const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
 
   const styles = await prisma.premiumStyle.findMany({
     where: {

@@ -12,6 +12,9 @@ node_modules
 /prisma/dev.sqlite
 /prisma/dev.sqlite-journal
 database.sqlite
+# Any SQLite database anywhere (store data and session tokens must never be committed)
+*.sqlite
+*.sqlite-journal
 
 .env
 .env.*

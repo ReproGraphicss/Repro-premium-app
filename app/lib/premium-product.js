@@ -68,7 +68,7 @@ const sortBy = (order) => (a, b) => {
  * @param {object}  args.style            PremiumStyle row (needs style, title, brand, category, rawJson)
  * @param {object[]} args.variants        PremiumVariant rows for that style
  * @param {object}  [args.pricing]        { rule: "markup" | "margin", percent: 40 }
- * @param {string}  [args.locationId]     "Premium Apparel (supplier)" location GID, for starting stock
+ * @param {string}  [args.locationId]     existing stock location GID (Settings, or primary), for starting stock
  * @param {Map}     [args.variantIdsBySku] sku → Shopify variant GID (from Shopify); falls back to the rows
  * @param {string}  [args.productId]      Shopify product GID if the product already exists
  * @param {string}  [args.templateSuffix] product template, e.g. "premium-apparel"

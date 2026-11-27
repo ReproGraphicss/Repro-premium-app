@@ -125,7 +125,7 @@ async function importAction(admin, shop) {
     });
     return { ok: result.failed === 0, message };
   } catch (error) {
-    // e.g. missing permission, or the supplier location could not be created
+    // e.g. missing permission, or the chosen stock location is gone
     await prisma.premiumSyncLog.update({
       where: { id: log.id },
       data: { finishedAt: new Date(), failed: count, message: error.message },

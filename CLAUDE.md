@@ -83,8 +83,8 @@ Use `barcodes`, not the deprecated `ProductVariant.barcode`.
   in a password manager. A 401 `invalid_token` means the token is wrong/expired (the code
   after `onetimesecret.com/secret/` is a link ID, never the token). Restart
   `shopify app dev` after changing `.env`.
-- Pricing decision open: cost × 1.40 gives $10.22 ex GST for 101CVC, well under RRP
-  ($24.95 incl GST ≈ $21.70 ex GST). Repro must choose the markup/margin before go-live.
+- **Pricing decided (27 Nov 2026): sell price = Premium cost (ex GST) + Repro's markup %.**
+  The markup % is set by staff in Settings (default 40%: 101CVC $7.30 → $10.22).
 - `GET /v1/products` — full catalogue (~1.8 MB), `{ products: [ … ] }`. Cannot filter by
   style (`?style=` returns 400). With `since`: `{ as_of, count, products, removed_styles }`.
   Style fields: `style, title, brand, category, fabric, features, html_description,
@@ -112,8 +112,12 @@ The unique keys are what stop duplicate imports — keep them.
 
 One Premium style → one product. Options **Colour** (colour description) × **Size**.
 Variant SKU = Premium SKU exactly. Price = cost × (1 + markup) or cost ÷ (1 − margin),
-default 40% markup, rounded to cents, ex GST. Inventory at a separate location
-"Premium Apparel (supplier)". Find existing products by unique metafield `premium.style`
+default 40% markup, rounded to cents, ex GST. **Inventory at an EXISTING location** chosen
+in Settings (default: the store's primary location). **Decided 27 Nov 2026: the app must
+not create locations or need POS Pro or any extra subscription** — the live store gets
+nothing it doesn't already have. The app has only `read_locations` (no `write_locations`)
+and uses `PremiumSettings.locationId` if set, else Shopify's primary location
+(`location` query without an id). Find existing products by unique metafield `premium.style`
 and re-use variant IDs by SKU so a second import updates, never duplicates.
 Title, handle, description and photos are set only on first import (staff own them after).
 
@@ -146,32 +150,36 @@ Done:
   - `app/lib/premium-pricing.js` — markup/margin in whole cents (24.95 → 34.93 at 40%).
   - `app/lib/premium-product.js` — builds `productSet` input (DRAFT, tag, `premium.style`
     metafield, Colour × Size, exact SKUs, cost on inventory item, photos on create only).
-  - `app/lib/premium-import.server.js` — creates the supplier location and the unique
-    `premium.style` metafield definition, finds products with `productByIdentifier`,
-    sends `productSet`, sets stock on update, saves Shopify IDs, status IMPORTED.
+  - `app/lib/premium-import.server.js` — picks an EXISTING stock location
+    (`resolveStockLocation`), creates the `premium.style` (type `id`) definition, finds
+    products with `productByIdentifier`, sends `productSet`, sets stock on update, saves
+    Shopify IDs, status IMPORTED.
   - Import button + "Open in Shopify" link in `app.upload.jsx`.
-  - Scopes added: `write_inventory, read_locations, write_locations`. API version is now
-    2026-10 in `shopify.server.js` and `.graphqlrc.js`.
-  - Checks passed: 12 unit tests (`node --test app/lib/premium-pricing.test.js
-    app/lib/premium-product.test.js`), dry run on the 3 saved styles, all GraphQL
-    operations valid against the 2026-10 schema, lint and build clean.
-- Committed and pushed up to `f964565` (id-metafield fix). The Fetch change in
-  `app.upload.jsx` and these notes still need committing (27 Nov 2026).
+  - Scopes: `write_products, write_inventory, read_locations` (+ template's metaobject
+    scopes). API version 2026-10 in `shopify.server.js` and `.graphqlrc.js`.
+  - Tests: `node --test app/lib/crypto.server.test.js app/lib/premium-pricing.test.js
+    app/lib/premium-product.test.js` (18 tests).
+- **Location change (27 Nov 2026, code done, NOT yet re-tested on dev store):** the first
+  version created a "Premium Apparel (supplier)" location (it showed POS Pro). Replaced by
+  "use an existing location" and `write_locations` removed. The old auto-saved location
+  ID was cleared in the dev DB. To re-test: approve the scope change, delete the 3 test
+  products and the supplier location, import again (stock should land on "Shop location").
+- `.gitignore` now ignores `*.sqlite` anywhere. `app/lib/crypto.server.js` (AES-256-GCM,
+  key `ENCRYPTION_KEY` in `.env`) done with tests — Settings step 3a.
 
 Next:
-1. Add `*.sqlite` to `.gitignore` (safety rule 5; `/prisma/dev.sqlite` is already ignored).
-2. Settings screen (token encrypted, pricing rule, location, template).
-3. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
-4. Apparel product template on a duplicate theme (never the live theme).
-5. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
+1. Settings screen: 3a crypto helper done; 3b token from Settings in premium.server.js; 3c settings page (token, test connection, markup %, existing-location dropdown, template); 3d test.
+2. Hourly stock/price jobs (`app/routes/cron.premium.jsx`, protected by CRON_SECRET).
+3. Apparel product template on a duplicate theme (never the live theme).
+4. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
 
 Go-live checks (don't forget):
-- Choose the real pricing rule (40% markup gives ~half of RRP).
-- Confirm with Premium that the token is read-only.
-- The app creates a location "Premium Apparel (supplier)" (NZ, fulfils online orders).
-  On the dev store it shows POS Pro (free there); check whether the live store would be
-  charged for POS Pro on a new location, and that this location fits Repro's shipping.
-- Delete leftover test products/definitions only with Farhan's OK.
+- Set the real markup % in Settings (rule decided: cost + markup %).
+- **Still open:** confirm with Premium that the token is read-only.
+- No new locations, POS Pro or paid add-ons on the live store; pick an existing location.
+- Dev store test records (the 3 test products and the "Premium Apparel (supplier)"
+  location) may be deleted — Farhan OK'd this on 27 Nov 2026. Keep the `premium.style`
+  (type `id`) definition: the app needs it. Never delete anything on the live store.
 
 ## Reference docs (in Claude chat / claude.ai)
 
