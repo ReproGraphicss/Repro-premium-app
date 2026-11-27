@@ -44,6 +44,23 @@ function throwUserErrors(what, userErrors) {
 
 // ---------- one-time setup ----------
 
+// Read-only list of the store's active locations, for the Settings dropdown.
+// Returns { primary: { id, name }, locations: [{ id, name }] }.
+export async function listStockLocations(admin) {
+  const data = await gql(
+    admin,
+    `#graphql
+    query PremiumLocationList {
+      primary: location { id name }
+      locations(first: 50) { nodes { id name isActive } }
+    }`,
+  );
+  return {
+    primary: data.primary,
+    locations: data.locations.nodes.filter((l) => l.isActive).map(({ id, name }) => ({ id, name })),
+  };
+}
+
 // Returns the EXISTING location that holds Premium stock: the one chosen in Settings,
 // or (if none is chosen) the store's primary location. Never creates a location.
 // If the chosen one was deleted or deactivated we stop, instead of silently using another.

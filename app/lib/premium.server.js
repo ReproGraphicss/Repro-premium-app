@@ -5,6 +5,7 @@
 // SAFETY: this file only sends GET requests. Premium's write endpoints
 // (for example POST /v1/orders) place REAL orders, so premiumGet() refuses anything else.
 import prisma from "../db.server";
+import { resolvePremiumToken, tokenFingerprint } from "./premium-token.server.js";
 
 const BASE_URL = "https://api.premiumapparel.co.nz";
 const CATALOGUE_CACHE_MS = 5 * 60 * 1000; // keep the downloaded catalogue for 5 minutes
@@ -22,23 +23,39 @@ export function roundToCents(value) {
   return (Math.round(number * 100) / 100).toFixed(2);
 }
 
-// The token comes from .env for now. Step 3 (Settings screen) will add the
-// encrypted token saved in the database. Without a token Premium returns RRP incl. GST.
-function getToken() {
-  return process.env.PREMIUM_TOKEN || null;
+// The token for this shop: saved in Settings (encrypted) first, then .env, else none.
+// Without a token Premium returns RRP incl. GST. Returns { token, source }.
+export async function getPremiumToken(shop) {
+  const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+  return resolvePremiumToken(settings);
+}
+
+// Read-only check that Premium accepts a token (or works without one).
+// Returns { ok, message }. The message never contains the token.
+export async function testPremiumToken(token) {
+  try {
+    const data = await premiumGet("/v1/prices?style=101CVC", { token });
+    return {
+      ok: true,
+      message: token
+        ? `Premium accepted the token (${data?.count ?? 0} prices returned for test style 101CVC).`
+        : "Connected without a token: Premium returns public RRP prices (incl. GST).",
+    };
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
 }
 
 // ---------- the only way this app calls Premium ----------
 
-// GET a Premium path, e.g. premiumGet("/v1/products").
+// GET a Premium path, e.g. premiumGet("/v1/products", { token }).
 // Retries when Premium is busy (503 / other 5xx) or the network fails.
-export async function premiumGet(path, { method = "GET" } = {}) {
+export async function premiumGet(path, { method = "GET", token = null } = {}) {
   if (method !== "GET") {
     throw new Error("Only GET requests to Premium are allowed (orders there are real).");
   }
 
   const headers = { Accept: "application/json" };
-  const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
   let lastError;
@@ -55,7 +72,11 @@ export async function premiumGet(path, { method = "GET" } = {}) {
 
       // 5xx = Premium is busy or timed out upstream → try again.
       // 4xx = our request is wrong (bad token, bad filter) → trying again won't help.
-      lastError = new Error(`Premium replied ${response.status} for ${path}`);
+      lastError = new Error(
+        response.status === 401
+          ? `Premium rejected the token (401 invalid or expired) for ${path}. Check the token in Settings or .env.`
+          : `Premium replied ${response.status} for ${path}`,
+      );
       if (response.status < 500) break;
     } catch (error) {
       // Network error or our own timeout. Never include headers here (they hold the token).
@@ -67,15 +88,18 @@ export async function premiumGet(path, { method = "GET" } = {}) {
 
 // ---------- catalogue ----------
 
-let catalogueCache = { at: 0, byStyle: null };
+// One cached catalogue per token (keyed by a fingerprint, never the token itself),
+// so RRP prices and account prices can never be mixed up.
+const catalogueCache = new Map(); // fingerprint → { at, byStyle }
 
 // Download the full catalogue (Premium can't filter /v1/products by style)
 // and return a Map: "101CVC" → style object.
-export async function getCatalogue({ fresh = false } = {}) {
-  const isFresh = Date.now() - catalogueCache.at < CATALOGUE_CACHE_MS;
-  if (!fresh && catalogueCache.byStyle && isFresh) return catalogueCache.byStyle;
+export async function getCatalogue({ token = null, fresh = false } = {}) {
+  const key = tokenFingerprint(token);
+  const cached = catalogueCache.get(key);
+  if (!fresh && cached && Date.now() - cached.at < CATALOGUE_CACHE_MS) return cached.byStyle;
 
-  const data = await premiumGet("/v1/products");
+  const data = await premiumGet("/v1/products", { token });
   if (!Array.isArray(data?.products)) {
     throw new Error("Premium's catalogue reply did not contain a products list");
   }
@@ -84,7 +108,8 @@ export async function getCatalogue({ fresh = false } = {}) {
   for (const product of data.products) {
     if (product?.style) byStyle.set(String(product.style).trim().toUpperCase(), product);
   }
-  catalogueCache = { at: Date.now(), byStyle };
+  catalogueCache.clear(); // only keep the latest token's catalogue in memory
+  catalogueCache.set(key, { at: Date.now(), byStyle });
   return byStyle;
 }
 
@@ -112,7 +137,8 @@ export function variantsFromStyle(product) {
 // Found → FETCHED (or stays IMPORTED). Not found → FAILED.
 // Returns { fetched, failed, failedStyles }.
 export async function fetchStylesFromPremium(shop, styles) {
-  const catalogue = await getCatalogue();
+  const { token } = await getPremiumToken(shop);
+  const catalogue = await getCatalogue({ token });
   const result = { fetched: 0, failed: 0, failedStyles: [] };
 
   for (const rawStyle of styles) {
