@@ -5,7 +5,7 @@ import prisma from "../db.server";
 import { encryptSecret } from "../lib/crypto.server";
 import { resolvePremiumToken } from "../lib/premium-token.server";
 import { testPremiumToken } from "../lib/premium.server";
-import { listStockLocations } from "../lib/premium-import.server";
+import { listStockLocations, salesChannelsStatus } from "../lib/premium-import.server";
 import { DEV_SHOP, setupDevThemeFields, themeFieldsStatus } from "../lib/premium-theme-fields.server";
 import { calculatePrice, DEFAULT_PERCENT } from "../lib/premium-pricing";
 
@@ -37,8 +37,16 @@ export const loader = async ({ request }) => {
   const { primary, locations } = await listStockLocations(admin);
   // Read-only: are the tees-polos theme fields available in this store?
   const themeFields = await themeFieldsStatus(admin);
+  // Read-only: which Trends-style sales channels new products will be added to
+  let channels;
+  try {
+    channels = await salesChannelsStatus(admin);
+  } catch (error) {
+    channels = { found: [], missing: [], error: error.message };
+  }
 
   return {
+    channels,
     token: describeTokenSource(settings),
     pricingPercent: settings?.pricingPercent ?? DEFAULT_PERCENT,
     locationId: settings?.locationId ?? "",
@@ -268,6 +276,16 @@ export default function SettingsPage() {
           </button>
         </s-section>
       </Form>
+
+      <s-section heading="Sales channels (automatic, like Trends)">
+        <s-paragraph>
+          New Premium products are added to:{" "}
+          {data.channels.found.length ? data.channels.found.map((c) => c.label).join(", ") : "none found"}
+          {data.channels.missing.length ? ` · not on this store: ${data.channels.missing.join(", ")}` : ""}
+          {data.channels.error ? ` · could not read channels (${data.channels.error})` : ""}. They stay
+          Draft until staff set them Active. Shipping uses the store&apos;s General profile.
+        </s-paragraph>
+      </s-section>
 
       <s-section heading="5. Theme fields (tees-polos template)">
         <s-paragraph>

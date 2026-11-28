@@ -7,7 +7,7 @@ name = "repro-premium-app"
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "write_products,write_inventory,read_locations,write_files,write_metaobjects,write_metaobject_definitions"
+scopes = "write_products,write_inventory,read_locations,write_files,read_publications,write_publications,write_metaobjects,write_metaobject_definitions"
 
 [product.metafields.app.demo_info]
 type = "single_line_text_field"

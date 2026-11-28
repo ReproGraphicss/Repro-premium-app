@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
 import { buildProductSetInput, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
 import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
+import { pickTrendsChannels } from "./premium-channels.js";
 
 const MAX_VARIANTS_PER_PAGE = 250;
 
@@ -260,7 +261,43 @@ async function activateStock(admin, locationId, inventoryItemId, available) {
 // ---------- the main import ----------
 
 // Imports one style. Returns "created" or "updated". Throws on failure.
-async function importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields }) {
+// ---------- sales channels (like Trends: Online Store, Point of Sale, Shop) ----------
+
+// Read-only: the store's sales channels, matched to the Trends set. Call once per run.
+export async function salesChannelsStatus(admin) {
+  const data = await gql(
+    admin,
+    `#graphql
+    query PremiumPublications {
+      publications(first: 50) {
+        nodes { id catalog { title } channels(first: 5) { nodes { name handle app { handle } } } }
+      }
+    }`,
+  );
+  const publications = data.publications.nodes.map((p) => ({
+    id: p.id,
+    title: p.catalog?.title ?? null,
+    channels: (p.channels?.nodes ?? []).map((c) => ({ name: c.name, handle: c.handle, appHandle: c.app?.handle })),
+  }));
+  return pickTrendsChannels(publications);
+}
+
+// Publishes a NEW product to the chosen channels. It stays DRAFT, so customers see nothing
+// until staff set it Active. Existing products are never re-published (staff choice kept).
+async function publishProduct(admin, productId, channels) {
+  if (!channels?.found?.length) return;
+  const data = await gql(
+    admin,
+    `#graphql
+    mutation PremiumPublish($id: ID!, $input: [PublicationInput!]!) {
+      publishablePublish(id: $id, input: $input) { userErrors { field message } }
+    }`,
+    { id: productId, input: channels.found.map((c) => ({ publicationId: c.publicationId })) },
+  );
+  throwUserErrors("Could not add the product to its sales channels", data.publishablePublish.userErrors);
+}
+
+async function importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields, channels }) {
   const variants = await prisma.premiumVariant.findMany({ where: { shop, style: styleRow.style } });
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
@@ -299,16 +336,27 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
   }
 
   // Theme fields for the tees-polos template (Specifications, Short description, Variant photos).
-  // A problem here doesn't undo the import: it is shown in the Problem column and retried next time.
-  let themeNote = null;
+  // Problems here or with channels don't undo the import: they are shown in the Problem column.
+  const notes = [];
   if (themeFields?.ready) {
     try {
       const raw = styleRow.rawJson ? JSON.parse(styleRow.rawJson) : {};
       await fillThemeFields(admin, { productId: product.id, raw: { ...raw, style: styleRow.style }, status: themeFields });
     } catch (error) {
-      themeNote = `Imported, but theme fields failed: ${error.message}`.slice(0, 1000);
+      notes.push(`theme fields failed: ${error.message}`);
     }
   }
+
+  // Sales channels like Trends — only for a product created just now.
+  if (isCreate) {
+    try {
+      await publishProduct(admin, product.id, channels);
+      if (channels?.missing?.length) notes.push(`channels not on this store: ${channels.missing.join(", ")}`);
+    } catch (error) {
+      notes.push(error.message);
+    }
+  }
+  const themeNote = notes.length ? `Imported, but ${notes.join("; ")}`.slice(0, 1000) : null;
 
   // Save Shopify IDs so the hourly jobs can update stock/prices later.
   const bySku = new Map(product.variants.nodes.map((v) => [v.sku, v]));
@@ -342,6 +390,8 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
   // Read-only: does this store have the theme field definitions? (Live: yes. Dev: after setup.)
   const themeFields = await themeFieldsStatus(admin);
+  // Read-only: the Trends channels (Online Store, Point of Sale, Shop) on this store
+  const channels = await salesChannelsStatus(admin);
 
   const styles = await prisma.premiumStyle.findMany({
     where: {
@@ -355,7 +405,7 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const result = { created: 0, updated: 0, failed: 0, failedStyles: [] };
   for (const styleRow of styles) {
     try {
-      const outcome = await importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields });
+      const outcome = await importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields, channels });
       result[outcome]++;
     } catch (error) {
       // Keep the status (so it can be retried); show the reason in the Problem column.
