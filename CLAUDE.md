@@ -155,8 +155,10 @@ Done:
     products with `productByIdentifier`, sends `productSet`, sets stock on update, saves
     Shopify IDs, status IMPORTED.
   - Import button + "Open in Shopify" link in `app.upload.jsx`.
-  - Scopes: `write_products, write_inventory, read_locations` (+ template's metaobject
-    scopes). API version 2026-10 in `shopify.server.js` and `.graphqlrc.js`.
+  - Scopes: `write_products, write_inventory, read_locations, write_files` (+ template's
+    metaobject scopes). API version 2026-10 in `shopify.server.js` and `.graphqlrc.js`.
+    After changing scopes in `shopify.app.toml`, RESTART `shopify app dev` (it reads the
+    toml only at start); on the dev store the new scope was granted silently.
   - Tests: `node --test app/lib/crypto.server.test.js app/lib/premium-pricing.test.js
     app/lib/premium-product.test.js` (18 tests).
 - **Location change — tested on the dev store (27 Nov 2026):** the first version created
@@ -202,6 +204,116 @@ Next:
    Approach: after Save settings, call `runPremiumSync(admin, shop, { repriceAll: true })`
    (until then: click Full check).
 3. Apparel product template on a duplicate theme (never the live theme).
+   Decided 27 Nov 2026: Premium products must look EXACTLY like the live store's existing
+   "tess" product template. Plan: Farhan downloads the live theme file and uploads it to
+   the DEV store as an unpublished theme (the dev store itself only has Horizon). Then:
+   read `product.tess.json` + its sections/snippets, list which metafields/tags it needs,
+   make the app fill those for Premium products (storefront-safe data only, never cost),
+   and set the template in Settings. Claude works on the dev store only; the build guide's
+   "duplicate in the real store" step is NOT followed (safety rule 1).
+   Findings (27 Nov 2026):
+   - "tess" = live template `templates/product.tees-polos.json` (section
+     `tees-polos-product`). The theme zip uploaded to the dev store ("theme-export-…-dawn-
+     wts-27n", id 169937567809, unpublished) is MISSING that template (also product.leavers,
+     business-cards, double-business-cards, blunt-umbrella); all 11 sections it uses ARE there.
+   - One-time exception to rule 1, approved by Farhan in chat on 27 Nov 2026: a READ-ONLY
+     look at the live theme "Dawn - WTS" (gid …/OnlineStoreTheme/153524306118) through the
+     Shopify connector to read that one template. Nothing on live was changed. The rule
+     still applies: no other live access without asking again.
+   - The template's main section reads product metafields `custom.size_guide` (image),
+     `custom.specifications` (metaobject: size, paper_stock shown as "Fabric",
+     minimum_order, credentials), `custom.short_description`, `custom.paper_quality`,
+     `custom.shipping_and_returns`, `custom.companion_styles` (products),
+     `custom.branding_options` (metaobject) + logo placements, and variant metafield
+     `custom.variant_images`. It also has 3 app blocks (Afterpay, DealEasy, Google Reviews)
+     that aren't installed on the dev store.
+   - Live definitions (read-only, Farhan OK'd 27 Nov 2026), the ones this template uses:
+     | Metafield | Type | Filled by |
+     |---|---|---|
+     | product `custom.specifications` | `mixed_reference` → metaobject type `specifications` (fields: `size`, `paper_stock` (shown as "Fabric"), `minimum_order`, `turnaround` text; `credentials`, `logo` list.file_reference) | app (Premium fabric, size range) |
+     | product `custom.short_description` | `rich_text_field` | app: Premium features list, first import only |
+     | product `custom.size_guide` | `file_reference` (Image) | staff (Premium's chart is HTML) |
+     | variant `custom.variant_images` | `list.file_reference` | app (colour photos) |
+     | product `custom.companion_styles` | `list.product_reference` | staff |
+     | product `custom.shipping_and_returns` | `rich_text_field` | staff |
+     | product `custom.branding_options` | `mixed_reference` → metaobject `branding_options` | staff (template falls back to "Print / Embroidery") |
+     | product `custom.logo_placement` / `embroidery_logo_placement` | `list.variant_reference` | staff (fallback: product handle `logo-placement`) |
+     Option names must be "Colour"/"Color" and "Size" (ours are). Live also has a
+     `trends.product_configuration` (json) definition written by the Trends app — never touch.
+     On live these definitions already exist: the app must only fill VALUES there, never
+     create/change definitions; creating them is a dev-store-only setup step.
+   - Decided 27 Nov 2026: the app fills Specifications (Fabric + size range), Variant photos
+     and Short description (features). Shipping & Returns, size guide, companion styles,
+     branding and logo placement stay with staff.
+   - Build plan: T1 add `product.tees-polos.json` to the dev theme copy (dev only);
+     T2 create the matching definitions on the dev store; T3 app fills the 3 fields with
+     `metafieldsSet` / `metaobjectUpsert` (never productSet metafields lists); T4 Settings
+     template = `tees-polos`, import, preview on the dev theme copy.
+   - **T1–T4 DONE on the dev store (27 Nov 2026, run by Claude; Farhan to review + commit):**
+     - New `app/lib/premium-theme-fields.js` (pure, 7 tests): `specHandle`, `sizeRange`,
+       `specificationFields` (size + paper_stock), `featuresRichText`, `variantImagesBySku`
+       (matches Premium colour photos to Shopify media by file name).
+     - New `app/lib/premium-theme-fields.server.js`: `setupDevThemeFields` (DEV STORE ONLY,
+       refuses other shops; creates the live-identical definitions, skips existing ones),
+       `themeFieldsStatus` (read-only), `fillThemeFields` (Specifications only if empty or our
+       own `premium-<style>` entry, created ACTIVE; Short description + Variant photos only
+       if empty). No DB import, so scripts can use it.
+     - `premium-import.server.js`: checks `themeFieldsStatus` once per run, fills fields after
+       each productSet (a failure is noted in the Problem column, import still counts), and
+       sets the Settings template on products that have NO template yet (staff choice kept).
+     - `app.settings.jsx`: section "5. Theme fields" (status) + dev-only button
+       "Set up theme fields (dev store)"; template help text now says `tees-polos`.
+     - Ran on dev: T2 created 2 metaobject types + 11 definitions (a 2nd run: all "already
+       there"). T1 pushed `product.tees-polos.json` to dev theme copy 169937567809 — accepted;
+       Shopify dropped the 4 app blocks (Afterpay, DealEasy, 2× Google Reviews: apps not on
+       dev), everything else identical to live. T4: Settings template = `tees-polos`; import →
+       3 updated, 0 failed; all 3 products: template tees-polos, Specifications ACTIVE with
+       Fabric + size range, Short description = features, 207/207 variants have colour
+       photos; a 2nd import changed nothing (still 3 spec entries, no duplicates).
+     - How it was run without the browser: a scratch runner (not in the repo) using the
+       app's saved offline session for the dev store only; `/cron/premium` renews the token.
+   - **AS Colour benchmark — done + tested on dev (28 Nov 2026).** Compared the dev preview
+     with live reprographics.co.nz/products/ascolour-mens-staple-t-shirts (visitor view).
+     Decisions (Farhan): stock works like Trends promo products; photos and content like
+     the live AS Colour products, filled from Premium's API data.
+     - Stock: Trends = tracked, oversell DENIED, primary location (Trends review doc) —
+       same as the app already does, no change. (Dev showed "sold out" only because the dev
+       store's only location is in the US; live uses 10 Auburn Street.)
+     - Photos like live: product gallery = Premium `hero` photos only (fallback: first
+       colour photo); each colour's photos are uploaded as Shopify FILES (`fileCreate`,
+       scope `write_files`), reused by file name (`files` query), and linked via
+       `custom.variant_images` on the FIRST size of each colour only. No `variant.file`.
+     - Content (premium-theme-fields.js): title without the style code
+       (`productTitle`); top line `custom.paper_quality` = weight + fabric (weight/fit parsed
+       from `html_description`; Premium HTML can leave `<p>` unclosed); short description =
+       features as ONE paragraph; Specifications size = "sizes · fit", fabric = "weight,
+       fabric · features". Size labels stay Premium's own codes (LS, LM…).
+     - Dev clean-up of the 3 test products (Farhan OK'd): colour photos detached from the
+       galleries with `fileUpdate referencesToRemove` (kept in Files, nothing deleted), old
+       variant photos + bullet short description cleared, titles without code. Re-import:
+       3 updated, 0 failed; galleries = 2 hero photos each; variant photos on 6/13/18
+       first-size variants; 150 files, no duplicates. Preview (101CVC): gallery shows the 2
+       hero photos; clicking "Charcoal Heather" → "Selected Colour: Charcoal Heather" and
+       its 4 photos, same as live.
+     - Not on dev (apps not installed): DealEasy bulk discounts, Google Reviews. Pickup text
+       and "sold out" are dev-store settings. Size guide image = staff.
+   - **Channels + shipping profile — PLANNED (28 Nov 2026), not built yet.** Trends publishes
+     to Online Store, POS and Shop and sets shipping profile "Trends Products". Plan:
+     - C1 scopes: `read_publications, write_publications` (publishablePublish) and
+       `read_shipping, write_shipping` (deliveryProfileUpdate `variantsToAssociate`).
+       Restart `shopify app dev` after editing the toml.
+     - C2 Settings: "Sales channels" checkboxes listing the store's EXISTING channels
+       (default: Online Store, Point of Sale, Shop — like Trends) and a "Shipping profile"
+       dropdown of EXISTING profiles (default: none = Shopify's General profile). The app
+       never creates channels or profiles (same rule as locations).
+     - C3 Import: on create (and for any variant not yet in the chosen profile) publish the
+       product to the chosen channels and add its variants to the chosen profile. Products
+       stay DRAFT (rule 3), so nothing shows to customers until staff set them Active.
+       Never unpublish or move products staff changed by hand.
+     - C4 Test on dev: pick channels + a test profile in Settings, import, check the 3
+       products' channels and shipping profile in admin.
+     Decisions needed from Farhan: which channels by default; which shipping profile
+     Premium uses on live (reuse "Trends Products", General, or a profile staff create).
 4. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
 
 Go-live checks (don't forget):
@@ -209,6 +321,11 @@ Go-live checks (don't forget):
 - Server needs the same `ENCRYPTION_KEY` and a `CRON_SECRET` (copies in password manager).
 - **Still open:** confirm with Premium that the token is read-only.
 - No new locations, POS Pro or paid add-ons on the live store; pick an existing location.
+- Template: live already has `product.tees-polos.json` and all the field definitions, so
+  nothing is uploaded or created on live — just set Settings → template `tees-polos`.
+  The dev-only "Set up theme fields" button never appears or runs on live.
+- Staff fill per product (as today): Size guide image, Shipping & Returns, Companion
+  styles, Branding options, Logo placement.
 - Dev store test records (the 3 test products and the "Premium Apparel (supplier)"
   location) may be deleted — Farhan OK'd this on 27 Nov 2026. Keep the `premium.style`
   (type `id`) definition: the app needs it. Never delete anything on the live store.
