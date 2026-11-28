@@ -8,6 +8,7 @@ import { testPremiumToken } from "../lib/premium.server";
 import { listStockLocations, salesChannelsStatus } from "../lib/premium-import.server";
 import { DEV_SHOP, setupDevThemeFields, themeFieldsStatus } from "../lib/premium-theme-fields.server";
 import { calculatePrice, DEFAULT_PERCENT } from "../lib/premium-pricing";
+import { runPremiumSync } from "../lib/premium-sync.server";
 
 const MAX_PERCENT = 1000;
 const TEMPLATE_PATTERN = /^[a-z0-9_-]*$/;
@@ -149,10 +150,29 @@ export const action = async ({ request }) => {
       locationId: locationId || null,
       templateSuffix: templateSuffix || null,
     };
+    const before = await prisma.premiumSettings.findUnique({ where: { shop } });
     await prisma.premiumSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+
+    // Markup changed → reprice every imported product in Shopify straight away (Farhan,
+    // 27 Nov 2026: no extra Import/Full check click). Uses the sync's repriceAll mode.
+    const oldPercent = before?.pricingPercent ?? DEFAULT_PERCENT;
+    const oldRule = before?.pricingRule ?? "markup";
+    if (oldPercent === data.pricingPercent && oldRule === data.pricingRule) {
+      return { ok: true, message: "Settings saved. The markup didn't change, so prices were left as they are." };
+    }
+    const sync = await runPremiumSync(admin, shop, { repriceAll: true });
+    if (!sync.ok) {
+      return {
+        ok: false,
+        message: `Settings saved, but prices were not updated yet: ${sync.message} Click "Full check" on the styles page to update them.`,
+      };
+    }
+    const repriced = sync.summary?.repriced ?? 0;
     return {
       ok: true,
-      message: "Settings saved. New prices reach Shopify the next time you click Import (or with the hourly job).",
+      message: repriced
+        ? `Settings saved. Prices updated for ${repriced} SKUs at ${data.pricingPercent}% markup.`
+        : `Settings saved at ${data.pricingPercent}% markup. ${sync.message}`,
     };
   }
 

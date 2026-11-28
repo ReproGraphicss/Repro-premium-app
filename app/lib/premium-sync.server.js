@@ -138,9 +138,11 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
       (s.skipped ? ` · ${s.skipped} skipped (bad price from Premium)` : "") +
       (full
         ? ` (full check: stock re-sent for ${plan.stock.length} SKUs, prices for ${plan.prices.length})`
-        : !bookmarks.stock
-          ? " (first run: checked everything)"
-          : "");
+        : repriceAll
+          ? ` (markup changed: prices re-sent for ${plan.prices.length} SKUs)`
+          : !bookmarks.stock
+            ? " (first run: checked everything)"
+            : "");
     await prisma.premiumSyncLog.update({
       where: { id: log.id },
       data: {
@@ -151,7 +153,8 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
         message,
       },
     });
-    return { ok: true, message, summary: s };
+    // repriced / stockSent = how many prices and stock levels were actually sent to Shopify
+    return { ok: true, message, summary: { ...s, repriced: plan.prices.length, stockSent: plan.stock.length } };
   } catch (error) {
     // Bookmarks stay where they were, so the next run retries the same changes.
     await saveBookmarks(shop, null, error.message).catch(() => {});
