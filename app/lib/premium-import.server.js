@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
 import { buildProductSetInput, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
+import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
 
 const MAX_VARIANTS_PER_PAGE = 250;
 
@@ -149,6 +150,7 @@ async function findProductByStyle(admin, style, locationId) {
     query PremiumFindProduct($identifier: ProductIdentifierInput!, $locationId: ID!, $first: Int!) {
       productByIdentifier(identifier: $identifier) {
         id
+        templateSuffix
         variants(first: $first) {
           pageInfo { hasNextPage }
           nodes {
@@ -177,6 +179,7 @@ async function findProductByStyle(admin, style, locationId) {
   }
   return {
     id: product.id,
+    templateSuffix: product.templateSuffix || null,
     variants: product.variants.nodes.map((v) => ({
       id: v.id,
       sku: v.sku,
@@ -257,7 +260,7 @@ async function activateStock(admin, locationId, inventoryItemId, available) {
 // ---------- the main import ----------
 
 // Imports one style. Returns "created" or "updated". Throws on failure.
-async function importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix }) {
+async function importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields }) {
   const variants = await prisma.premiumVariant.findMany({ where: { shop, style: styleRow.style } });
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
@@ -272,6 +275,8 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
     productId: existing?.id ?? null,
     templateSuffix,
   });
+  // A product imported before a template was chosen gets it once; a template staff picked stays.
+  if (!isCreate && templateSuffix && !existing.templateSuffix) input.templateSuffix = templateSuffix;
 
   const product = await productSet(admin, input, existing?.id ?? null);
 
@@ -293,12 +298,24 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
     if (toSet.length) await setStock(admin, locationId, toSet);
   }
 
+  // Theme fields for the tees-polos template (Specifications, Short description, Variant photos).
+  // A problem here doesn't undo the import: it is shown in the Problem column and retried next time.
+  let themeNote = null;
+  if (themeFields?.ready) {
+    try {
+      const raw = styleRow.rawJson ? JSON.parse(styleRow.rawJson) : {};
+      await fillThemeFields(admin, { productId: product.id, raw: { ...raw, style: styleRow.style }, status: themeFields });
+    } catch (error) {
+      themeNote = `Imported, but theme fields failed: ${error.message}`.slice(0, 1000);
+    }
+  }
+
   // Save Shopify IDs so the hourly jobs can update stock/prices later.
   const bySku = new Map(product.variants.nodes.map((v) => [v.sku, v]));
   await prisma.$transaction([
     prisma.premiumStyle.update({
       where: { shop_style: { shop, style: styleRow.style } },
-      data: { status: "IMPORTED", shopifyProductId: product.id, importedAt: new Date(), lastError: null },
+      data: { status: "IMPORTED", shopifyProductId: product.id, importedAt: new Date(), lastError: themeNote },
     }),
     ...variants
       .filter((v) => bySku.has(v.sku))
@@ -323,6 +340,8 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   // Checks before importing (cheap to re-check each run)
   await ensureStyleMetafieldDefinition(admin);
   const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
+  // Read-only: does this store have the theme field definitions? (Live: yes. Dev: after setup.)
+  const themeFields = await themeFieldsStatus(admin);
 
   const styles = await prisma.premiumStyle.findMany({
     where: {
@@ -336,7 +355,7 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const result = { created: 0, updated: 0, failed: 0, failedStyles: [] };
   for (const styleRow of styles) {
     try {
-      const outcome = await importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix });
+      const outcome = await importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields });
       result[outcome]++;
     } catch (error) {
       // Keep the status (so it can be retried); show the reason in the Problem column.

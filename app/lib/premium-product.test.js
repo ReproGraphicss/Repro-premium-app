@@ -51,8 +51,10 @@ test("first import: draft, tagged, metafield, options, exact SKUs, 40% price", (
   assert.deepEqual(input.variants[0].inventoryQuantities, [{ locationId: LOCATION, name: "available", quantity: 7 }]);
   assert.equal(input.variants[0].barcodes[0].value, "00191675365133");
   assert.equal(input.variants[2].barcodes, undefined); // no barcode from Premium
-  assert.equal(input.variants[0].file.originalSource, "https://img/black.jpg");
-  assert.deepEqual(input.files.map((f) => f.originalSource), ["https://img/hero.jpg", "https://img/black.jpg", "https://img/white.jpg"]);
+  // Like live AS Colour: gallery = hero photos only; colour photos are NOT attached to variants here
+  assert.ok(input.variants.every((v) => v.file === undefined));
+  assert.deepEqual(input.files.map((f) => f.originalSource), ["https://img/hero.jpg"]);
+  assert.equal(input.title, "Test Tee"); // style code removed
 });
 
 test("cost never ends up in a metafield", () => {
@@ -110,6 +112,20 @@ test("barcodes with letters are kept but not labelled GTIN", () => {
     variants: [{ sku: "Y-S", colour: "Black", size: "S", cost: "5", stock: 1 }],
   });
   assert.deepEqual(input.variants[0].barcodes, [{ value: "10W8J2LSM0" }]);
+});
+
+test("title: style code removed only at the start; never left empty", async () => {
+  const { productTitle } = await import("./premium-product.js");
+  assert.equal(productTitle({ style: "101CVC", title: "101CVC American Apparel CVC Womens Racerneck Tank" }), "American Apparel CVC Womens Racerneck Tank");
+  assert.equal(productTitle({ style: "1301", title: "1301 American Apparel Heavyweight Tee" }), "American Apparel Heavyweight Tee");
+  assert.equal(productTitle({ style: "102", title: "Classic 102 Tee" }), "Classic 102 Tee");
+  assert.equal(productTitle({ style: "102", title: "102" }), "102");
+});
+
+test("no hero photos: the gallery falls back to the first colour photo", () => {
+  const noHero = { ...raw, hero: [] };
+  const { input } = buildProductSetInput({ style: { ...style, rawJson: JSON.stringify(noHero) }, variants: rows });
+  assert.deepEqual(input.files.map((f) => f.originalSource), ["https://img/black.jpg"]);
 });
 
 test("a style with no SKUs is refused", () => {

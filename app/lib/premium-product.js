@@ -148,7 +148,9 @@ export function buildProductSetInput({
           { locationId, name: "available", quantity: v.removed ? 0 : Math.max(0, v.stock || 0) },
         ];
       }
-      if (d?.image) variant.file = { originalSource: d.image, contentType: "IMAGE", alt: colourLabel(v) };
+      // No variant.file here: colour photos are NOT product gallery photos (like the live
+      // AS Colour products). They are linked per colour through custom.variant_images
+      // by premium-theme-fields.server.js after the product exists.
     }
     return variant;
   });
@@ -163,7 +165,7 @@ export function buildProductSetInput({
 
   if (isCreate) {
     Object.assign(input, {
-      title: style.title || raw.title || style.style,
+      title: productTitle(style, raw),
       descriptionHtml: raw.html_description || "",
       vendor: style.brand || raw.brand || "",
       productType: style.category || raw.category || "",
@@ -178,13 +180,26 @@ export function buildProductSetInput({
   return { input, isCreate };
 }
 
-// Hero images first, then each colour's images. Each URL only once.
-// Variant images (variant.file) must also be in this list, so every colour's first image is included.
+// Premium titles start with the style code ("101CVC American Apparel CVC …"). Like the live
+// AS Colour products ("AS Colour Mens Staple T-Shirts") the product title leaves it out.
+export function productTitle(style, raw = {}) {
+  const full = String(style.title || raw.title || style.style || "").trim();
+  const code = String(style.style || raw.style || "").trim();
+  if (!code) return full;
+  const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stripped = full.replace(new RegExp(`^${escaped}\\s*[-–:]?\\s+`, "i"), "").trim();
+  return stripped || full;
+}
+
+// The product gallery gets only Premium's general ("hero") photos, like the live AS Colour
+// products. Colour photos are linked per colour via custom.variant_images instead.
+// A style without hero photos falls back to the first photo of its first colour.
 function imageFiles(raw, style) {
-  const urls = unique([
-    ...(raw.hero ?? []),
-    ...(raw.colours ?? []).flatMap((c) => c.images ?? []),
-  ].filter(Boolean));
-  const alt = style.title || style.style;
+  let urls = unique((raw.hero ?? []).filter(Boolean));
+  if (!urls.length) {
+    const first = (raw.colours ?? []).flatMap((c) => c.images ?? []).find(Boolean);
+    if (first) urls = [first];
+  }
+  const alt = productTitle(style, raw);
   return urls.map((originalSource) => ({ originalSource, contentType: "IMAGE", alt }));
 }

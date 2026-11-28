@@ -6,6 +6,7 @@ import { encryptSecret } from "../lib/crypto.server";
 import { resolvePremiumToken } from "../lib/premium-token.server";
 import { testPremiumToken } from "../lib/premium.server";
 import { listStockLocations } from "../lib/premium-import.server";
+import { DEV_SHOP, setupDevThemeFields, themeFieldsStatus } from "../lib/premium-theme-fields.server";
 import { calculatePrice, DEFAULT_PERCENT } from "../lib/premium-pricing";
 
 const MAX_PERCENT = 1000;
@@ -34,6 +35,8 @@ export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const settings = await prisma.premiumSettings.findUnique({ where: { shop: session.shop } });
   const { primary, locations } = await listStockLocations(admin);
+  // Read-only: are the tees-polos theme fields available in this store?
+  const themeFields = await themeFieldsStatus(admin);
 
   return {
     token: describeTokenSource(settings),
@@ -42,6 +45,8 @@ export const loader = async ({ request }) => {
     templateSuffix: settings?.templateSuffix ?? "",
     primary,
     locations,
+    themeFields,
+    isDevStore: session.shop === DEV_SHOP,
   };
 };
 
@@ -85,6 +90,24 @@ export const action = async ({ request }) => {
     const test = await testPremiumToken(resolved.token);
     const where = { settings: "saved token", env: ".env token", none: "no token" }[resolved.source];
     return { ok: test.ok, message: `Tested the ${where}: ${test.message}` };
+  }
+
+  if (intent === "setupThemeFields") {
+    // DEV STORE ONLY — setupDevThemeFields itself also refuses any other store.
+    if (shop !== DEV_SHOP) return { ok: false, message: "This setup only runs on the dev store." };
+    try {
+      const report = await setupDevThemeFields(admin, shop);
+      const created = report.filter((r) => r.status === "created").length;
+      const odd = report.filter((r) => r.status.startsWith("DIFFERENT"));
+      return {
+        ok: odd.length === 0,
+        message:
+          `Theme fields: ${created} created, ${report.length - created - odd.length} already there` +
+          (odd.length ? ` · different type, left alone: ${odd.map((r) => r.name).join(", ")}` : ""),
+      };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
   }
 
   if (intent === "removeToken") {
@@ -231,8 +254,10 @@ export default function SettingsPage() {
 
         <s-section heading="4. Product template">
           <s-paragraph>
-            Optional. The theme template for new Premium products, e.g. premium-apparel for
-            product.premium-apparel.json. Only used when a product is first imported.
+            Optional. The theme template for Premium products: <strong>tees-polos</strong> uses
+            product.tees-polos.json, like the store&apos;s other tees and polos. It is set on new
+            products, and on imported products that don&apos;t have a template yet; a template
+            staff chose is never changed.
           </s-paragraph>
           <input type="text" name="templateSuffix" defaultValue={data.templateSuffix} placeholder="default template" />
         </s-section>
@@ -243,6 +268,28 @@ export default function SettingsPage() {
           </button>
         </s-section>
       </Form>
+
+      <s-section heading="5. Theme fields (tees-polos template)">
+        <s-paragraph>
+          On import the app fills Specifications (Fabric, size range), Short description (Premium
+          features) and each colour&apos;s photos — only where they are still empty. Status:{" "}
+          {data.themeFields.ready
+            ? "ready."
+            : `not available in this store (missing: ${data.themeFields.missing.join(", ")}).`}
+        </s-paragraph>
+        {data.isDevStore && (
+          <Form method="post">
+            <input type="hidden" name="intent" value="setupThemeFields" />
+            <s-paragraph>
+              Dev store only: create the same field definitions the live store has. Safe to click
+              again; existing ones are left alone.
+            </s-paragraph>
+            <button type="submit" disabled={busy}>
+              {busyIntent === "setupThemeFields" ? "Setting up…" : "Set up theme fields (dev store)"}
+            </button>
+          </Form>
+        )}
+      </s-section>
     </s-page>
   );
 }
