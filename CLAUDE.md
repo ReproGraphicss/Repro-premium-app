@@ -34,10 +34,15 @@ placing orders with Premium.
 
 ## Safety rules — never break these
 
-1. Work only in the **dev store `repro-premium-apparel-dev.myshopify.com`**. Never connect to,
-   install on, or change the live store `repro-graphics-4.myshopify.com` / reprographics.co.nz.
-2. Never touch the Trends app, its code, its server (integrations.reprographics.co.nz) or its
-   database.
+1. Build and test only in the **dev store `repro-premium-apparel-dev.myshopify.com`**. The live
+   store `repro-graphics-4.myshopify.com` / reprographics.co.nz may be **READ** (open pages in
+   admin or the storefront, read settings, data and theme files) but **never written**: no
+   saving, editing, creating, deleting, installing, publishing, syncing or clicking any button
+   that changes something. (Updated by Farhan, 28 Nov 2026.)
+2. The Trends app ("Repro Vendor Management") may be **viewed read-only** (its admin screens,
+   to learn from its UI), but never changed: no clicking Sync/Fetch/Import/Save/Delete or any
+   action, no touching its code, its server (integrations.reprographics.co.nz), its database
+   or its `trends.*` metafields. (Updated by Farhan, 28 Nov 2026.)
 3. Every product the app creates starts as **DRAFT** and is tagged `Premium Apparel`.
 4. Use a **read-only** Premium token only. Never call `POST /v1/orders` or any write endpoint
    on Premium's API — orders there are real and immediate.
@@ -318,7 +323,66 @@ Next:
        created DRAFT on Online Store, Point of Sale and Shop; template tees-polos; gallery
        2 hero photos; Specifications, top line, colour photos (5 colours, first size) all
        filled on the first import.
-4. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
+4. Test checklist (https://claude.ai/artifact/279DNg5PBQb8RGtzpsvuP4), then go live in
+   batches. **No outside developer (Farhan, 28 Nov 2026): this is Farhan's product.**
+   - **In-house code + security review DONE (28 Nov 2026):** every app file read; fixed:
+     1. No token → Fetch/Sync/Import refuse (`requirePremiumToken` in premium.server.js);
+        otherwise RRP incl. GST would be used as cost. Note: Prisma auto-loads `.env`, so a
+        `PREMIUM_TOKEN` there counts as a token.
+     2. Template demo removed: home page (`app._index.jsx`, now a read-only overview),
+        `app.additional.jsx`, `webhooks.products.update.jsx`, demo metafield/metaobject +
+        `[events]` in `shopify.app.toml` (they would have been created on live).
+     3. Sync checks which products still exist (`nodes(ids:)`); deleted ones are skipped and
+        their style set to REMOVED ("not re-created; upload again to bring it back"). Upload
+        turns REMOVED back into PENDING.
+     4. Import refuses to update a product whose Shopify variants include SKUs the app
+        doesn't manage (productSet would delete them).
+     5. Import handles at most 20 styles per click (`MAX_STYLES_PER_RUN`): FETCHED first,
+        then IMPORTED by oldest `importedAt`; banner "N left – click Import again".
+     6. Sheet upload: codes must match `^[A-Z0-9][A-Z0-9-]{0,19}$`, max 1,000 rows; others
+        are reported as skipped (sheet-import.server.js now returns `{ codes, skipped }`).
+     Tests: 53 (new `sheet-import.server.test.js`). End-to-end on dev passed: cron
+     405/401/200; no-token refusal; re-import 4 updated, 0 duplicates; hand-edited SKU →
+     refused, restored → updated; simulated deleted product (102) → sync OK for others,
+     102 REMOVED → re-upload → same product 10468255957057; Full check 232 SKUs; Shopify
+     and app variant counts match (30/65/112/25, all linked).
+     Open: `npm audit` shows 5 high / 2 moderate in build tools only (Prisma CLI config,
+     route builder) — fix later with a Prisma 6 → 7 upgrade as its own step.
+   - **Admin UI like the Trends app (28 Nov 2026), plan U1–U4.** Live Trends app viewed
+     read-only for ideas. Shared helpers `app/lib/admin-format.js` (NZ dates, time ago, run
+     state, status badges "Uploaded / Ready to import / In Shopify / Failed / Deleted in
+     Shopify", style photo) + tests (57 tests total).
+     - U1 DONE: Home = read-only Overview (`app._index.jsx`): token + markup badges, 4 number
+       cards, status bars, sync health + last runs, recently updated styles with photos.
+     - U2 DONE + tested on dev: Premium styles page (`app.upload.jsx`): number cards,
+       "Product management" card (upload + Fetch / Import / Sync now / Full check), filters
+       in the URL (`q`, `status` incl. ATTENTION, `sort`, `page`, 25 per page), table with
+       photo, variants, status badge, price range ex GST, stock, updated, Open in Shopify;
+       tick boxes + "Fetch selected" / "Import selected" (max 100, codes checked on the
+       server). Tested: `?q=1301` → 1 row; tick 1301 + Fetch selected → "1 fetched";
+       `?status=ATTENTION` → FAKE999 only. Paging not seen yet (only 5 styles).
+     - U3 DONE + tested on dev: Activity page (`app.activity.jsx`, menu "Activity", Overview
+       "View activity"), read-only: warning if no successful sync for 2 h (always shows until
+       the hourly cron is hosted), 24-hour number cards, one card per job (schedule, last run,
+       last completed, runs in 24 h), run history (search messages, job, result, 25 per page,
+       duration). Tested: `?state=ATTENTION` 11, `?job=sync&q=full` 2, page 2 of 2 → Previous.
+       Fix found: a run counts as failed only when `failed > 0` (`runState`); matching the
+       word "fail" wrongly flagged "0 failed". Fetch/Import error paths now save failed ≥ 1.
+       A run with no finish time after 30 min shows "stopped (never finished)".
+     - U4 DONE + tested on dev: Settings (`app.settings.jsx`) — the action (POST handler) is
+       unchanged; new screen: "Setup status" grid (Connection, Pricing, Inventory, Product
+       page, Theme fields, Sales channels, each OK/Check), then cards with a status badge:
+       Connection (password field, Save/Test/Remove), Pricing (markup + live preview),
+       Inventory, Product page (template), one Save settings button, Theme fields (dev-only
+       setup button), Sales channels (read-only badges). Polaris fields throughout.
+       Tested: preview $7.31 → $10.23, Save with no change → "left as they are" (DB still 40%,
+       primary location, tees-polos), Test connection → 30 prices for 101CVC.
+       Polaris lessons (apply everywhere): `s-section` has NO `primary-action` slot (only
+       `s-page`) — put heading + badge in an inline `s-stack`; React 18 doesn't fire
+       `onChange` on web components — use `addEventListener` (`useFieldValue`); an `s-option`
+       with `value=""` sends its TEXT instead — use a real value (`primary` = primary location).
+       Prettier (template's formatter) re-wrapped app.settings.jsx and app._index.jsx.
+     - Admin UI U1–U4 complete.
 
 Go-live checks (don't forget):
 - Set the real markup % in Settings (rule decided: cost + markup %), then Full check.
@@ -339,3 +403,4 @@ Go-live checks (don't forget):
 - Trends App Review & Build Plan: https://claude.ai/artifact/8QtnefrV2mpzkHqyuTWMAb
 - Step-by-Step Build Guide: https://claude.ai/artifact/XBBMEWXqKqoaLDA5GUCc85
 - Build Tracker sheet: https://claude.ai/artifact/9PdAPuhRnDY9QM15cNQ76H
+- Go-Live Test Checklist (28 Nov 2026; tick it before go-live): https://claude.ai/artifact/279DNg5PBQb8RGtzpsvuP4

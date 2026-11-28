@@ -30,6 +30,20 @@ export async function getPremiumToken(shop) {
   return resolvePremiumToken(settings);
 }
 
+// Like getPremiumToken, but STOPS when there is no token. Without a token Premium only
+// returns its public RRP prices (incl. GST); using those as our cost would make every
+// Shopify price far too high. Used by Fetch, Sync and Import.
+export async function requirePremiumToken(shop) {
+  const resolved = await getPremiumToken(shop);
+  if (!resolved.token) {
+    throw new Error(
+      "No Premium token is set. Without it Premium only gives RRP prices (incl. GST), which would make " +
+        "every price wrong, so nothing was changed. Save the token in Settings first.",
+    );
+  }
+  return resolved;
+}
+
 // Read-only check that Premium accepts a token (or works without one).
 // Returns { ok, message }. The message never contains the token.
 export async function testPremiumToken(token) {
@@ -137,7 +151,7 @@ export function variantsFromStyle(product) {
 // Found → FETCHED (or stays IMPORTED). Not found → FAILED.
 // Returns { fetched, failed, failedStyles }.
 export async function fetchStylesFromPremium(shop, styles) {
-  const { token } = await getPremiumToken(shop);
+  const { token } = await requirePremiumToken(shop); // never fetch RRP prices as cost
   const catalogue = await getCatalogue({ token });
   const result = { fetched: 0, failed: 0, failedStyles: [] };
 

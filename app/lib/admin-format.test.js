@@ -18,8 +18,14 @@ test("timeAgo and duration read naturally", () => {
 test("run state: running, needs attention, completed", () => {
   assert.equal(runState({ finishedAt: null }).label, "running");
   assert.equal(runState({ finishedAt: 1, failed: 1 }).label, "needs attention");
-  assert.equal(runState({ finishedAt: 1, failed: 0, message: "Sync failed: x" }).label, "needs attention");
+  assert.equal(runState({ finishedAt: 1, failed: 1, message: "Sync failed: x" }).label, "needs attention");
+  // "0 failed" in the text is a success, not a failure
+  assert.equal(runState({ finishedAt: 1, failed: 0, message: "0 created · 4 updated · 0 failed" }).label, "completed");
   assert.equal(runState({ finishedAt: 1, failed: 0, message: "232 SKUs checked" }).label, "completed");
+  // unfinished: running for a while, then "stopped" once it is clearly cut off
+  const now = "2026-11-28T12:00:00Z";
+  assert.equal(runState({ finishedAt: null, startedAt: "2026-11-28T11:50:00Z" }, now).label, "running");
+  assert.equal(runState({ finishedAt: null, startedAt: "2026-11-28T10:00:00Z" }, now).label, "stopped (never finished)");
 });
 
 test("style photo: hero first, then a colour photo, never throws", () => {

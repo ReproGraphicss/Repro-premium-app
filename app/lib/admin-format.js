@@ -31,10 +31,19 @@ export function duration(start, end) {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
-// A PremiumSyncLog row → "running" | "failed" | "completed" (+ badge tone)
-export function runState(log) {
-  if (!log.finishedAt) return { label: "running", tone: "info" };
-  if (log.failed > 0 || /fail/i.test(log.message ?? "")) return { label: "needs attention", tone: "critical" };
+// A run with no finish time after this long was cut off (e.g. the server restarted mid-run)
+export const STUCK_AFTER_MINUTES = 30;
+
+// A PremiumSyncLog row → "running" | "stopped" | "needs attention" | "completed" (+ badge tone).
+// Pass `now` to spot runs that never finished; without it an unfinished run is "running".
+export function runState(log, now) {
+  if (!log.finishedAt) {
+    const minutes = now && log.startedAt ? (new Date(now) - new Date(log.startedAt)) / 60000 : 0;
+    if (minutes > STUCK_AFTER_MINUTES) return { label: "stopped (never finished)", tone: "critical" };
+    return { label: "running", tone: "info" };
+  }
+  // Every error path saves failed ≥ 1. Don't look at the message text: "0 failed" is a success.
+  if (log.failed > 0) return { label: "needs attention", tone: "critical" };
   return { label: "completed", tone: "success" };
 }
 

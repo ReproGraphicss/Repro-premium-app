@@ -1,17 +1,31 @@
-import { useState } from "react";
-import { Form, useActionData, useLoaderData, useNavigation } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import {
+  Form,
+  useActionData,
+  useLoaderData,
+  useNavigation,
+} from "react-router";
+import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { encryptSecret } from "../lib/crypto.server";
 import { resolvePremiumToken } from "../lib/premium-token.server";
 import { testPremiumToken } from "../lib/premium.server";
-import { listStockLocations, salesChannelsStatus } from "../lib/premium-import.server";
-import { DEV_SHOP, setupDevThemeFields, themeFieldsStatus } from "../lib/premium-theme-fields.server";
+import {
+  listStockLocations,
+  salesChannelsStatus,
+} from "../lib/premium-import.server";
+import {
+  DEV_SHOP,
+  setupDevThemeFields,
+  themeFieldsStatus,
+} from "../lib/premium-theme-fields.server";
 import { calculatePrice, DEFAULT_PERCENT } from "../lib/premium-pricing";
 import { runPremiumSync } from "../lib/premium-sync.server";
 
 const MAX_PERCENT = 1000;
 const TEMPLATE_PATTERN = /^[a-z0-9_-]*$/;
+const PRIMARY_LOCATION = "primary"; // dropdown value for "use the store's primary location"
 
 // Where the token comes from, in words. Never includes the token itself.
 function describeTokenSource(settings) {
@@ -27,14 +41,20 @@ function describeTokenSource(settings) {
       }[source],
     };
   } catch (error) {
-    return { source: "error", problem: error.message, label: "The saved token can't be read." };
+    return {
+      source: "error",
+      problem: error.message,
+      label: "The saved token can't be read.",
+    };
   }
 }
 
 // LOADER = GET handler: current settings, token source (not the token!) and locations
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
-  const settings = await prisma.premiumSettings.findUnique({ where: { shop: session.shop } });
+  const settings = await prisma.premiumSettings.findUnique({
+    where: { shop: session.shop },
+  });
   const { primary, locations } = await listStockLocations(admin);
   // Read-only: are the tees-polos theme fields available in this store?
   const themeFields = await themeFieldsStatus(admin);
@@ -69,7 +89,11 @@ export const action = async ({ request }) => {
   if (intent === "saveToken") {
     const token = String(form.get("token") ?? "").trim();
     if (!token) return { ok: false, message: "Paste the token first." };
-    if (/\s/.test(token)) return { ok: false, message: "The token can't contain spaces. Copy it again." };
+    if (/\s/.test(token))
+      return {
+        ok: false,
+        message: "The token can't contain spaces. Copy it again.",
+      };
 
     // Only save a token Premium actually accepts (read-only check).
     const test = await testPremiumToken(token);
@@ -89,7 +113,9 @@ export const action = async ({ request }) => {
   }
 
   if (intent === "testToken") {
-    const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+    const settings = await prisma.premiumSettings.findUnique({
+      where: { shop },
+    });
     let resolved;
     try {
       resolved = resolvePremiumToken(settings);
@@ -97,13 +123,18 @@ export const action = async ({ request }) => {
       return { ok: false, message: error.message };
     }
     const test = await testPremiumToken(resolved.token);
-    const where = { settings: "saved token", env: ".env token", none: "no token" }[resolved.source];
+    const where = {
+      settings: "saved token",
+      env: ".env token",
+      none: "no token",
+    }[resolved.source];
     return { ok: test.ok, message: `Tested the ${where}: ${test.message}` };
   }
 
   if (intent === "setupThemeFields") {
     // DEV STORE ONLY — setupDevThemeFields itself also refuses any other store.
-    if (shop !== DEV_SHOP) return { ok: false, message: "This setup only runs on the dev store." };
+    if (shop !== DEV_SHOP)
+      return { ok: false, message: "This setup only runs on the dev store." };
     try {
       const report = await setupDevThemeFields(admin, shop);
       const created = report.filter((r) => r.status === "created").length;
@@ -112,7 +143,9 @@ export const action = async ({ request }) => {
         ok: odd.length === 0,
         message:
           `Theme fields: ${created} created, ${report.length - created - odd.length} already there` +
-          (odd.length ? ` · different type, left alone: ${odd.map((r) => r.name).join(", ")}` : ""),
+          (odd.length
+            ? ` · different type, left alone: ${odd.map((r) => r.name).join(", ")}`
+            : ""),
       };
     } catch (error) {
       return { ok: false, message: error.message };
@@ -120,28 +153,50 @@ export const action = async ({ request }) => {
   }
 
   if (intent === "removeToken") {
-    await prisma.premiumSettings.updateMany({ where: { shop }, data: { encryptedToken: null } });
-    return { ok: true, message: "Saved token removed. The app now uses PREMIUM_TOKEN from .env (if set)." };
+    await prisma.premiumSettings.updateMany({
+      where: { shop },
+      data: { encryptedToken: null },
+    });
+    return {
+      ok: true,
+      message:
+        "Saved token removed. The app now uses PREMIUM_TOKEN from .env (if set).",
+    };
   }
 
   if (intent === "saveSettings") {
     const percent = Number(form.get("pricingPercent"));
     if (!Number.isFinite(percent) || percent < 0 || percent > MAX_PERCENT) {
-      return { ok: false, message: `Markup must be a number from 0 to ${MAX_PERCENT}.` };
+      return {
+        ok: false,
+        message: `Markup must be a number from 0 to ${MAX_PERCENT}.`,
+      };
     }
 
-    // Only an existing, active location (or "" = the store's primary location).
-    const locationId = String(form.get("locationId") ?? "");
+    // Only an existing, active location, or "primary" (= the store's primary location;
+    // the dropdown can't send an empty value, it would send the option's text instead).
+    const rawLocation = String(form.get("locationId") ?? "");
+    const locationId = rawLocation === PRIMARY_LOCATION ? "" : rawLocation;
     if (locationId) {
       const { locations } = await listStockLocations(admin);
       if (!locations.some((l) => l.id === locationId)) {
-        return { ok: false, message: "That location doesn't exist or isn't active. Pick another one." };
+        return {
+          ok: false,
+          message:
+            "That location doesn't exist or isn't active. Pick another one.",
+        };
       }
     }
 
-    const templateSuffix = String(form.get("templateSuffix") ?? "").trim().toLowerCase();
+    const templateSuffix = String(form.get("templateSuffix") ?? "")
+      .trim()
+      .toLowerCase();
     if (!TEMPLATE_PATTERN.test(templateSuffix)) {
-      return { ok: false, message: "Template name: use only letters, numbers, - and _ (e.g. premium-apparel)." };
+      return {
+        ok: false,
+        message:
+          "Template name: use only letters, numbers, - and _ (e.g. premium-apparel).",
+      };
     }
 
     const data = {
@@ -151,14 +206,22 @@ export const action = async ({ request }) => {
       templateSuffix: templateSuffix || null,
     };
     const before = await prisma.premiumSettings.findUnique({ where: { shop } });
-    await prisma.premiumSettings.upsert({ where: { shop }, create: { shop, ...data }, update: data });
+    await prisma.premiumSettings.upsert({
+      where: { shop },
+      create: { shop, ...data },
+      update: data,
+    });
 
     // Markup changed → reprice every imported product in Shopify straight away (Farhan,
     // 27 Nov 2026: no extra Import/Full check click). Uses the sync's repriceAll mode.
     const oldPercent = before?.pricingPercent ?? DEFAULT_PERCENT;
     const oldRule = before?.pricingRule ?? "markup";
     if (oldPercent === data.pricingPercent && oldRule === data.pricingRule) {
-      return { ok: true, message: "Settings saved. The markup didn't change, so prices were left as they are." };
+      return {
+        ok: true,
+        message:
+          "Settings saved. The markup didn't change, so prices were left as they are.",
+      };
     }
     const sync = await runPremiumSync(admin, shop, { repriceAll: true });
     if (!sync.ok) {
@@ -179,7 +242,34 @@ export const action = async ({ request }) => {
   return { ok: false, message: "Unknown action." };
 };
 
-// The React component = what the admin sees
+// ---------- The screen (Trends-style cards, each with a status badge) ----------
+
+// Listen to a Polaris field's typing. React 18 doesn't fire onChange on web components,
+// so we attach the browser's own "input"/"change" listeners instead.
+function useFieldValue(initial) {
+  const ref = useRef(null);
+  const [value, setValue] = useState(initial);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const update = (e) => setValue(String(e.currentTarget.value ?? ""));
+    el.addEventListener("input", update);
+    el.addEventListener("change", update);
+    return () => {
+      el.removeEventListener("input", update);
+      el.removeEventListener("change", update);
+    };
+  }, []);
+  return [ref, value];
+}
+
+const TOKEN_STATUS = {
+  settings: { label: "Connected", tone: "success" },
+  env: { label: "Connected (.env)", tone: "success" },
+  none: { label: "Not connected", tone: "critical" },
+  error: { label: "Token can't be read", tone: "critical" },
+};
+
 export default function SettingsPage() {
   const data = useLoaderData();
   const result = useActionData();
@@ -188,146 +278,380 @@ export default function SettingsPage() {
   const busyIntent = busy ? navigation.formData?.get("intent") : null;
 
   // Live price preview (browser only; the same maths the import uses)
-  const [percent, setPercent] = useState(String(data.pricingPercent));
-  const [exampleCost, setExampleCost] = useState("7.30");
+  const [percentRef, percent] = useFieldValue(String(data.pricingPercent));
+  const [costRef, exampleCost] = useFieldValue("7.30");
   let preview;
   try {
-    preview = `$${calculatePrice(exampleCost, "markup", percent)} ex GST`;
+    preview = `$${calculatePrice(exampleCost, "markup", percent)}`;
   } catch {
     preview = "—";
   }
 
-  return (
-    <s-page heading="Premium settings">
-      {result && <s-banner tone={result.ok ? "success" : "critical"}>{result.message}</s-banner>}
+  const token = TOKEN_STATUS[data.token.source];
+  const chosenLocation = data.locations.find((l) => l.id === data.locationId);
+  const locationName =
+    chosenLocation?.name ?? `${data.primary?.name ?? "unknown"} (primary)`;
+  const channelsOk = !data.channels.error && data.channels.missing.length === 0;
+  const status = [
+    { area: "Connection", value: token.label, tone: token.tone },
+    {
+      area: "Pricing",
+      value: `Cost + ${data.pricingPercent}% markup`,
+      tone: "success",
+    },
+    {
+      area: "Inventory",
+      value: locationName,
+      tone: data.locationId && !chosenLocation ? "critical" : "success",
+    },
+    {
+      area: "Product page",
+      value: data.templateSuffix || "Default template",
+      tone: data.templateSuffix ? "success" : "warning",
+    },
+    {
+      area: "Theme fields",
+      value: data.themeFields.ready ? "Ready" : "Missing",
+      tone: data.themeFields.ready ? "success" : "warning",
+    },
+    {
+      area: "Sales channels",
+      value: data.channels.found.length
+        ? data.channels.found.map((c) => c.label).join(", ")
+        : "None found",
+      tone: channelsOk ? "success" : "warning",
+    },
+  ];
+  const ready = status.every((s) => s.tone === "success");
 
-      <s-section heading="1. Premium token">
-        <s-paragraph>{data.token.label}</s-paragraph>
-        {data.token.problem && <s-banner tone="critical">{data.token.problem}</s-banner>}
-        <s-paragraph>
-          Paste a new token to save it. It is tested with Premium first (read-only), stored
-          encrypted, and never shown again.
-        </s-paragraph>
-        <Form method="post" autoComplete="off">
-          <input type="hidden" name="intent" value="saveToken" />
-          <input type="password" name="token" placeholder="Paste Premium token" autoComplete="new-password" size={40} />{" "}
-          <button type="submit" disabled={busy}>
-            {busyIntent === "saveToken" ? "Testing and saving…" : "Save token"}
-          </button>
-        </Form>
-        <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
-          <Form method="post">
-            <input type="hidden" name="intent" value="testToken" />
-            <button type="submit" disabled={busy}>
-              {busyIntent === "testToken" ? "Testing…" : "Test connection"}
-            </button>
-          </Form>
-          {data.token.source === "settings" || data.token.source === "error" ? (
-            <Form method="post">
-              <input type="hidden" name="intent" value="removeToken" />
-              <button type="submit" disabled={busy}>
-                Remove saved token
-              </button>
-            </Form>
-          ) : null}
-        </div>
+  return (
+    <s-page heading="Settings" inlineSize="large">
+      {result ? (
+        <s-banner tone={result.ok ? "success" : "critical"}>
+          {result.message}
+        </s-banner>
+      ) : null}
+
+      {/* Setup status, like the Trends app's settings overview */}
+      <s-section>
+        <s-stack
+          direction="inline"
+          justifyContent="space-between"
+          alignItems="center"
+          gap="base"
+        >
+          <s-heading>Setup status</s-heading>
+          <s-badge tone={ready ? "success" : "warning"}>
+            {ready ? "Ready" : "Check the items marked"}
+          </s-badge>
+        </s-stack>
+        <s-grid
+          gridTemplateColumns="repeat(auto-fit, minmax(240px, 1fr))"
+          gap="base"
+        >
+          {status.map((s) => (
+            <s-box
+              key={s.area}
+              padding="base"
+              border="base"
+              borderRadius="base"
+            >
+              <s-stack gap="small-300">
+                <s-stack
+                  direction="inline"
+                  justifyContent="space-between"
+                  alignItems="center"
+                >
+                  <s-text color="subdued" type="strong">
+                    {s.area.toUpperCase()}
+                  </s-text>
+                  <s-badge tone={s.tone}>
+                    {s.tone === "success" ? "OK" : "Check"}
+                  </s-badge>
+                </s-stack>
+                <s-text>{s.value}</s-text>
+              </s-stack>
+            </s-box>
+          ))}
+        </s-grid>
       </s-section>
 
+      {/* CONNECTION */}
+      <s-section>
+        <s-stack
+          direction="inline"
+          justifyContent="space-between"
+          alignItems="center"
+          gap="base"
+        >
+          <s-heading>Connection: Premium Apparel API</s-heading>
+          <s-badge tone={token.tone}>{token.label}</s-badge>
+        </s-stack>
+        <s-stack gap="base">
+          <s-paragraph>{data.token.label}</s-paragraph>
+          {data.token.problem ? (
+            <s-banner tone="critical">{data.token.problem}</s-banner>
+          ) : null}
+          <Form method="post" autoComplete="off">
+            <input type="hidden" name="intent" value="saveToken" />
+            <s-grid gridTemplateColumns="1fr auto" gap="base" alignItems="end">
+              <s-password-field
+                name="token"
+                label="New Premium token"
+                autocomplete="new-password"
+                details="Tested with Premium first (read-only), stored encrypted, never shown again."
+              />
+              <s-button
+                type="submit"
+                variant="primary"
+                disabled={busy}
+                loading={busyIntent === "saveToken"}
+              >
+                Save token
+              </s-button>
+            </s-grid>
+          </Form>
+          <s-stack direction="inline" gap="small-200">
+            <Form method="post">
+              <input type="hidden" name="intent" value="testToken" />
+              <s-button
+                type="submit"
+                disabled={busy}
+                loading={busyIntent === "testToken"}
+              >
+                Test connection
+              </s-button>
+            </Form>
+            {data.token.source === "settings" ||
+            data.token.source === "error" ? (
+              <Form method="post">
+                <input type="hidden" name="intent" value="removeToken" />
+                <s-button
+                  type="submit"
+                  tone="critical"
+                  disabled={busy}
+                  loading={busyIntent === "removeToken"}
+                >
+                  Remove saved token
+                </s-button>
+              </Form>
+            ) : null}
+          </s-stack>
+        </s-stack>
+      </s-section>
+
+      {/* PRICING + INVENTORY + PRODUCT PAGE share one Save button */}
       <Form method="post">
         <input type="hidden" name="intent" value="saveSettings" />
+        <s-stack gap="base">
+          <s-section>
+            <s-stack
+              direction="inline"
+              justifyContent="space-between"
+              alignItems="center"
+              gap="base"
+            >
+              <s-heading>Pricing</s-heading>
+              <s-badge tone="success">Cost + {data.pricingPercent}%</s-badge>
+            </s-stack>
+            <s-stack gap="base">
+              <s-paragraph color="subdued">
+                Sell price = Premium cost (ex GST) + markup %, rounded to cents.
+                Saving a new markup updates the price of every imported product
+                in Shopify straight away.
+              </s-paragraph>
+              <s-grid
+                gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))"
+                gap="base"
+                alignItems="end"
+              >
+                <s-number-field
+                  ref={percentRef}
+                  name="pricingPercent"
+                  label="Markup %"
+                  value={String(data.pricingPercent)}
+                  min={0}
+                  max={MAX_PERCENT}
+                  step={0.01}
+                  required
+                />
+                <s-number-field
+                  ref={costRef}
+                  label="Example cost (ex GST)"
+                  value="7.30"
+                  min={0.01}
+                  step={0.01}
+                />
+                <s-box padding="small" background="subdued" borderRadius="base">
+                  <s-stack gap="small-300">
+                    <s-text color="subdued">Sell price (ex GST)</s-text>
+                    <s-heading>{preview}</s-heading>
+                  </s-stack>
+                </s-box>
+              </s-grid>
+            </s-stack>
+          </s-section>
 
-        <s-section heading="2. Pricing">
-          <s-paragraph>Sell price = Premium cost (ex GST) + markup %, rounded to cents.</s-paragraph>
-          <label>
-            Markup %{" "}
-            <input
-              type="number"
-              name="pricingPercent"
-              min="0"
-              max={MAX_PERCENT}
-              step="0.01"
-              value={percent}
-              onChange={(e) => setPercent(e.target.value)}
-              required
+          <s-section>
+            <s-stack
+              direction="inline"
+              justifyContent="space-between"
+              alignItems="center"
+              gap="base"
+            >
+              <s-heading>Inventory</s-heading>
+              <s-badge tone="success">Tracked · no overselling</s-badge>
+            </s-stack>
+            <s-stack gap="base">
+              <s-paragraph color="subdued">
+                Premium stock is kept at one of your existing locations, like
+                Trends products. The app never creates locations.
+              </s-paragraph>
+              <s-select
+                name="locationId"
+                label="Stock location"
+                value={data.locationId || PRIMARY_LOCATION}
+              >
+                <s-option value={PRIMARY_LOCATION}>
+                  Store&apos;s primary location (
+                  {data.primary?.name ?? "unknown"})
+                </s-option>
+                {data.locations.map((l) => (
+                  <s-option key={l.id} value={l.id}>
+                    {l.name}
+                  </s-option>
+                ))}
+              </s-select>
+            </s-stack>
+          </s-section>
+
+          <s-section>
+            <s-stack
+              direction="inline"
+              justifyContent="space-between"
+              alignItems="center"
+              gap="base"
+            >
+              <s-heading>Product page</s-heading>
+              <s-badge tone={data.templateSuffix ? "success" : "warning"}>
+                {data.templateSuffix
+                  ? `Template: ${data.templateSuffix}`
+                  : "Default template"}
+              </s-badge>
+            </s-stack>
+            <s-text-field
+              name="templateSuffix"
+              label="Theme template"
+              value={data.templateSuffix}
+              placeholder="tees-polos"
+              details="tees-polos = product.tees-polos.json, like the store's other tees and polos. Set on new products and on imported products without a template; a template staff chose is never changed. Empty = the theme's default."
             />
-          </label>
-          <s-paragraph>
-            Preview: cost $
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={exampleCost}
-              onChange={(e) => setExampleCost(e.target.value)}
-              style={{ width: 80 }}
-              aria-label="Example cost"
-            />{" "}
-            → sell price <strong>{preview}</strong>
-          </s-paragraph>
-        </s-section>
+          </s-section>
 
-        <s-section heading="3. Stock location">
-          <s-paragraph>
-            Premium stock is kept at one of your existing locations. The app never creates locations.
-          </s-paragraph>
-          <select name="locationId" defaultValue={data.locationId}>
-            <option value="">Store&apos;s primary location ({data.primary?.name ?? "unknown"})</option>
-            {data.locations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </s-section>
-
-        <s-section heading="4. Product template">
-          <s-paragraph>
-            Optional. The theme template for Premium products: <strong>tees-polos</strong> uses
-            product.tees-polos.json, like the store&apos;s other tees and polos. It is set on new
-            products, and on imported products that don&apos;t have a template yet; a template
-            staff chose is never changed.
-          </s-paragraph>
-          <input type="text" name="templateSuffix" defaultValue={data.templateSuffix} placeholder="default template" />
-        </s-section>
-
-        <s-section>
-          <button type="submit" disabled={busy}>
-            {busyIntent === "saveSettings" ? "Saving…" : "Save settings"}
-          </button>
-        </s-section>
+          <s-stack direction="inline" justifyContent="end">
+            <s-button
+              type="submit"
+              variant="primary"
+              disabled={busy}
+              loading={busyIntent === "saveSettings"}
+            >
+              Save settings
+            </s-button>
+          </s-stack>
+        </s-stack>
       </Form>
 
-      <s-section heading="Sales channels (automatic, like Trends)">
-        <s-paragraph>
-          New Premium products are added to:{" "}
-          {data.channels.found.length ? data.channels.found.map((c) => c.label).join(", ") : "none found"}
-          {data.channels.missing.length ? ` · not on this store: ${data.channels.missing.join(", ")}` : ""}
-          {data.channels.error ? ` · could not read channels (${data.channels.error})` : ""}. They stay
-          Draft until staff set them Active. Shipping uses the store&apos;s General profile.
-        </s-paragraph>
-      </s-section>
-
-      <s-section heading="5. Theme fields (tees-polos template)">
-        <s-paragraph>
-          On import the app fills Specifications (Fabric, size range), Short description (Premium
-          features) and each colour&apos;s photos — only where they are still empty. Status:{" "}
-          {data.themeFields.ready
-            ? "ready."
-            : `not available in this store (missing: ${data.themeFields.missing.join(", ")}).`}
-        </s-paragraph>
-        {data.isDevStore && (
-          <Form method="post">
-            <input type="hidden" name="intent" value="setupThemeFields" />
-            <s-paragraph>
-              Dev store only: create the same field definitions the live store has. Safe to click
-              again; existing ones are left alone.
+      {/* THEME FIELDS */}
+      <s-box paddingBlockStart="base">
+        <s-section>
+          <s-stack
+            direction="inline"
+            justifyContent="space-between"
+            alignItems="center"
+            gap="base"
+          >
+            <s-heading>Theme fields (tees-polos template)</s-heading>
+            <s-badge tone={data.themeFields.ready ? "success" : "warning"}>
+              {data.themeFields.ready ? "Ready" : "Missing"}
+            </s-badge>
+          </s-stack>
+          <s-stack gap="base">
+            <s-paragraph color="subdued">
+              On import the app fills Specifications (fabric, size range), the
+              top line (weight + fabric), Short description (Premium features)
+              and each colour&apos;s photos, only where they are still empty.
+              Size guide, Shipping &amp; Returns, Companion styles, Branding and
+              Logo placement stay with staff.
             </s-paragraph>
-            <button type="submit" disabled={busy}>
-              {busyIntent === "setupThemeFields" ? "Setting up…" : "Set up theme fields (dev store)"}
-            </button>
-          </Form>
-        )}
+            {data.themeFields.ready ? null : (
+              <s-banner tone="warning">
+                Not available in this store. Missing:{" "}
+                {data.themeFields.missing.join(", ")}.
+              </s-banner>
+            )}
+            {data.isDevStore ? (
+              <Form method="post">
+                <input type="hidden" name="intent" value="setupThemeFields" />
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  <s-button
+                    type="submit"
+                    disabled={busy}
+                    loading={busyIntent === "setupThemeFields"}
+                  >
+                    Set up theme fields (dev store)
+                  </s-button>
+                  <s-text color="subdued">
+                    Dev store only. Safe to click again: existing fields are
+                    left alone.
+                  </s-text>
+                </s-stack>
+              </Form>
+            ) : null}
+          </s-stack>
+        </s-section>
+      </s-box>
+
+      {/* SALES CHANNELS (read-only) */}
+      <s-section>
+        <s-stack
+          direction="inline"
+          justifyContent="space-between"
+          alignItems="center"
+          gap="base"
+        >
+          <s-heading>Sales channels (automatic, like Trends)</s-heading>
+          <s-badge tone={channelsOk ? "success" : "warning"}>
+            {channelsOk ? "All found" : "Check"}
+          </s-badge>
+        </s-stack>
+        <s-stack gap="small-200">
+          <s-stack direction="inline" gap="small-200">
+            {data.channels.found.map((c) => (
+              <s-badge key={c.label} tone="success">
+                {c.label}
+              </s-badge>
+            ))}
+            {data.channels.missing.map((m) => (
+              <s-badge key={m} tone="warning">
+                {m}: not on this store
+              </s-badge>
+            ))}
+          </s-stack>
+          {data.channels.error ? (
+            <s-banner tone="critical">
+              Could not read channels: {data.channels.error}
+            </s-banner>
+          ) : null}
+          <s-paragraph color="subdued">
+            New products are added to these channels when they are first
+            imported and stay Draft until staff set them Active. Channel changes
+            made by staff are kept. Shipping uses the store&apos;s General
+            profile.
+          </s-paragraph>
+        </s-stack>
       </s-section>
     </s-page>
   );
 }
+
+export const headers = (headersArgs) => boundary.headers(headersArgs);

@@ -9,7 +9,7 @@
 //      the same changes, which is safe: setting stock to 12 twice still gives 12)
 //   7. write a PremiumSyncLog row
 import prisma from "../db.server";
-import { getPremiumToken, premiumGet } from "./premium.server";
+import { requirePremiumToken, premiumGet } from "./premium.server";
 import { gql, throwUserErrors, setStock, resolveStockLocation } from "./premium-import.server";
 import { planSync } from "./premium-sync.js";
 
@@ -32,6 +32,39 @@ async function updatePrices(admin, productId, items) {
     },
   );
   throwUserErrors("Could not update prices", data.productVariantsBulkUpdate.userErrors);
+}
+
+// Read-only: which of these Shopify product IDs no longer exist (deleted by staff)?
+async function deletedInShopify(admin, productIds) {
+  const gone = new Set();
+  for (let i = 0; i < productIds.length; i += 250) {
+    const ids = productIds.slice(i, i + 250);
+    const data = await gql(
+      admin,
+      `#graphql
+      query PremiumProductsExist($ids: [ID!]!) {
+        nodes(ids: $ids) { ... on Product { id } }
+      }`,
+      { ids },
+    );
+    const found = new Set((data.nodes ?? []).filter((n) => n?.id).map((n) => n.id));
+    for (const id of ids) if (!found.has(id)) gone.add(id);
+  }
+  return gone;
+}
+
+async function markDeletedInShopify(shop, styles) {
+  const note = `Deleted in Shopify on ${new Date().toISOString().slice(0, 10)}: not re-created. Upload the style again to bring it back.`;
+  await prisma.$transaction([
+    prisma.premiumStyle.updateMany({
+      where: { shop, style: { in: styles } },
+      data: { status: "REMOVED", shopifyProductId: null, lastError: note },
+    }),
+    prisma.premiumVariant.updateMany({
+      where: { shop, style: { in: styles } },
+      data: { shopifyVariantId: null, inventoryItemId: null },
+    }),
+  ]);
 }
 
 async function readBookmarks(shop) {
@@ -70,12 +103,20 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
   const log = await prisma.premiumSyncLog.create({ data: { shop, job: "sync" } });
   try {
     // Only imported styles have Shopify products to update
-    const styles = await prisma.premiumStyle.findMany({
+    const imported = await prisma.premiumStyle.findMany({
       where: { shop, status: "IMPORTED", shopifyProductId: { not: null } },
       select: { style: true, shopifyProductId: true },
     });
+    // Products deleted in Shopify would make every later sync fail, so skip them and mark
+    // their style REMOVED (not re-created by Import; re-upload the style to bring it back).
+    const gone = await deletedInShopify(admin, imported.map((s) => s.shopifyProductId));
+    const removedStyles = imported.filter((s) => gone.has(s.shopifyProductId)).map((s) => s.style);
+    if (removedStyles.length) await markDeletedInShopify(shop, removedStyles);
+    const styles = imported.filter((s) => !gone.has(s.shopifyProductId));
     if (!styles.length) {
-      const message = "Nothing to sync yet: no styles have been imported to Shopify.";
+      const message =
+        "Nothing to sync: no imported products in Shopify." +
+        (removedStyles.length ? ` Deleted in Shopify, now skipped: ${removedStyles.join(", ")}.` : "");
       await prisma.premiumSyncLog.update({ where: { id: log.id }, data: { finishedAt: new Date(), message } });
       return { ok: true, message };
     }
@@ -87,7 +128,7 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
 
     // 1–2. Ask Premium what changed (read-only)
     const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
-    const { token } = await getPremiumToken(shop);
+    const { token } = await requirePremiumToken(shop); // never sync RRP prices as cost
     const bookmarks = await readBookmarks(shop);
     const sinceFor = (feed) => encodeURIComponent(full || !bookmarks[feed] ? "1" : bookmarks[feed]);
     const [stockFeed, priceFeed] = await Promise.all([
@@ -136,6 +177,7 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
       `${s.checked} SKUs checked · ${s.stockChanged} stock changes · ${s.pricesChanged} price changes · ` +
       `${s.discontinued} discontinued` +
       (s.skipped ? ` · ${s.skipped} skipped (bad price from Premium)` : "") +
+      (removedStyles.length ? ` · deleted in Shopify, now skipped: ${removedStyles.join(", ")}` : "") +
       (full
         ? ` (full check: stock re-sent for ${plan.stock.length} SKUs, prices for ${plan.prices.length})`
         : repriceAll

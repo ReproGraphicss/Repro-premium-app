@@ -16,8 +16,10 @@ import prisma from "../db.server";
 import { buildProductSetInput, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
 import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
 import { pickTrendsChannels } from "./premium-channels.js";
+import { requirePremiumToken } from "./premium.server.js";
 
 const MAX_VARIANTS_PER_PAGE = 250;
+export const MAX_STYLES_PER_RUN = 20; // per Import click (keeps each request short)
 
 // ---------- small GraphQL helpers ----------
 
@@ -301,6 +303,20 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
   const variants = await prisma.premiumVariant.findMany({ where: { shop, style: styleRow.style } });
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
+  // productSet deletes any variant missing from the list we send. If Shopify has variants
+  // we don't manage (added by hand, or SKU changed), stop instead of deleting them.
+  if (existing) {
+    const ours = new Set(variants.map((v) => v.sku));
+    const unknown = existing.variants.filter((v) => !v.sku || !ours.has(v.sku));
+    if (unknown.length) {
+      const list = unknown.slice(0, 5).map((v) => v.sku || "(no SKU)").join(", ");
+      throw new Error(
+        `Shopify has ${unknown.length} variant(s) this app doesn't manage (${list}${unknown.length > 5 ? ", …" : ""}). ` +
+          "Not updated, so nothing gets deleted. Remove them or give them the Premium SKU in Shopify, then import again.",
+      );
+    }
+  }
+
   // Trust Shopify, not our saved IDs: if staff deleted the product, we create it again.
   const variantIdsBySku = new Map((existing?.variants ?? []).filter((v) => v.sku).map((v) => [v.sku, v.id]));
   const { input, isCreate } = buildProductSetInput({
@@ -379,13 +395,14 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
 }
 
 // Imports every FETCHED or IMPORTED style for this shop (or only the given style codes).
-// Returns { created, updated, failed, failedStyles }.
+// Returns { created, updated, failed, failedStyles, remaining } (remaining = left for the next click).
 export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
   const pricing = { rule: settings?.pricingRule, percent: settings?.pricingPercent };
   const templateSuffix = settings?.templateSuffix || null;
 
   // Checks before importing (cheap to re-check each run)
+  await requirePremiumToken(shop); // no token = costs may be RRP incl. GST → don't touch Shopify
   await ensureStyleMetafieldDefinition(admin);
   const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
   // Read-only: does this store have the theme field definitions? (Live: yes. Dev: after setup.)
@@ -393,16 +410,15 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   // Read-only: the Trends channels (Online Store, Point of Sale, Shop) on this store
   const channels = await salesChannelsStatus(admin);
 
-  const styles = await prisma.premiumStyle.findMany({
-    where: {
-      shop,
-      status: { in: ["FETCHED", "IMPORTED"] },
-      ...(onlyStyles ? { style: { in: onlyStyles } } : {}),
-    },
-    orderBy: { style: "asc" },
-  });
+  // At most MAX_STYLES_PER_RUN per click, so one request never runs for many minutes:
+  // new (FETCHED) styles first, then imported ones whose last import is oldest.
+  const only = onlyStyles ? { style: { in: onlyStyles } } : {};
+  const fresh = await prisma.premiumStyle.findMany({ where: { shop, status: "FETCHED", ...only }, orderBy: { createdAt: "asc" } });
+  const again = await prisma.premiumStyle.findMany({ where: { shop, status: "IMPORTED", ...only }, orderBy: { importedAt: "asc" } });
+  const queue = [...fresh, ...again];
+  const styles = queue.slice(0, MAX_STYLES_PER_RUN);
 
-  const result = { created: 0, updated: 0, failed: 0, failedStyles: [] };
+  const result = { created: 0, updated: 0, failed: 0, failedStyles: [], remaining: queue.length - styles.length };
   for (const styleRow of styles) {
     try {
       const outcome = await importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields, channels });
