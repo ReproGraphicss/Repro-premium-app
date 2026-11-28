@@ -155,8 +155,8 @@ Done:
     products with `productByIdentifier`, sends `productSet`, sets stock on update, saves
     Shopify IDs, status IMPORTED.
   - Import button + "Open in Shopify" link in `app.upload.jsx`.
-  - Scopes: `write_products, write_inventory, read_locations, write_files` (+ template's
-    metaobject scopes). API version 2026-10 in `shopify.server.js` and `.graphqlrc.js`.
+  - Scopes: `write_products, write_inventory, read_locations, write_files,
+    read_publications, write_publications` (+ template's metaobject scopes). API version 2026-10 in `shopify.server.js` and `.graphqlrc.js`.
     After changing scopes in `shopify.app.toml`, RESTART `shopify app dev` (it reads the
     toml only at start); on the dev store the new scope was granted silently.
   - Tests: `node --test app/lib/crypto.server.test.js app/lib/premium-pricing.test.js
@@ -297,23 +297,23 @@ Next:
        its 4 photos, same as live.
      - Not on dev (apps not installed): DealEasy bulk discounts, Google Reviews. Pickup text
        and "sold out" are dev-store settings. Size guide image = staff.
-   - **Channels + shipping profile — PLANNED (28 Nov 2026), not built yet.** Trends publishes
-     to Online Store, POS and Shop and sets shipping profile "Trends Products". Plan:
-     - C1 scopes: `read_publications, write_publications` (publishablePublish) and
-       `read_shipping, write_shipping` (deliveryProfileUpdate `variantsToAssociate`).
-       Restart `shopify app dev` after editing the toml.
-     - C2 Settings: "Sales channels" checkboxes listing the store's EXISTING channels
-       (default: Online Store, Point of Sale, Shop — like Trends) and a "Shipping profile"
-       dropdown of EXISTING profiles (default: none = Shopify's General profile). The app
-       never creates channels or profiles (same rule as locations).
-     - C3 Import: on create (and for any variant not yet in the chosen profile) publish the
-       product to the chosen channels and add its variants to the chosen profile. Products
-       stay DRAFT (rule 3), so nothing shows to customers until staff set them Active.
-       Never unpublish or move products staff changed by hand.
-     - C4 Test on dev: pick channels + a test profile in Settings, import, check the 3
-       products' channels and shipping profile in admin.
-     Decisions needed from Farhan: which channels by default; which shipping profile
-     Premium uses on live (reuse "Trends Products", General, or a profile staff create).
+   - **Sales channels — done + tested on dev (28 Nov 2026).** Decided (Farhan): like Trends,
+     automatic, no admin work: new products go to Online Store, Point of Sale and Shop.
+     Shipping: Shopify's **General profile** (default) — the app does NOT touch shipping
+     (no shipping scopes; "Trends Products" profile is left to Trends).
+     - `app/lib/premium-channels.js` (pure, 5 tests): `pickTrendsChannels` matches the
+       store's publications by channel app handle, falling back to the channel name (the
+       dev store's Shop handle is `shop-72`). Other channels are never picked; a missing
+       one is reported, not an error.
+     - `premium-import.server.js`: `salesChannelsStatus` (read-only, once per run);
+       `publishablePublish` only for products CREATED in that run — existing products are
+       never re-published, so staff channel changes are kept. Products stay DRAFT.
+       Problems go in the Problem column; the import still counts.
+     - Settings shows a read-only "Sales channels (automatic, like Trends)" line.
+     - Tested: new style 2004CVC (American Apparel CVC Unisex Henley) fetched + imported →
+       created DRAFT on Online Store, Point of Sale and Shop; template tees-polos; gallery
+       2 hero photos; Specifications, top line, colour photos (5 colours, first size) all
+       filled on the first import.
 4. Full test checklist, code review by an experienced Shopify dev, then go live in batches.
 
 Go-live checks (don't forget):
