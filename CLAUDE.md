@@ -199,10 +199,14 @@ Done:
 Next:
 1. Schedule `POST /cron/premium` every hour once the app is hosted (Hostinger cron or
    an external scheduler), with CRON_SECRET in the server's environment variables.
-2. Later (Farhan, 27 Nov 2026 — not urgent): saving a new markup % in Settings should
-   reprice ALL imported products in Shopify automatically (no extra Import click).
-   Approach: after Save settings, call `runPremiumSync(admin, shop, { repriceAll: true })`
-   (until then: click Full check).
+2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
+   `app.settings.jsx`, Save settings compares the old and new markup; if it changed it runs
+   `runPremiumSync(admin, shop, { repriceAll: true })` straight away (banner: "Prices
+   updated for N SKUs at X% markup"); unchanged markup → nothing repriced; sync busy or
+   failed → settings still saved, banner says to click Full check. `runPremiumSync` now
+   returns `summary.repriced` / `summary.stockSent` and logs "(markup changed: prices
+   re-sent for N SKUs)". Tested: 45% → 232 SKUs repriced, 101CVC $7.30 → $10.59; same
+   value again → "left as they are"; back to 40% → $10.22.
 3. Apparel product template on a duplicate theme (never the live theme).
    Decided 27 Nov 2026: Premium products must look EXACTLY like the live store's existing
    "tess" product template. Plan: Farhan downloads the live theme file and uploads it to
