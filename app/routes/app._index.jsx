@@ -1,339 +1,242 @@
-import { useEffect } from "react";
-import { useFetcher } from "react-router";
-import { useAppBridge } from "@shopify/app-bridge-react";
+import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import prisma from "../db.server";
+import { resolvePremiumToken } from "../lib/premium-token.server";
+import { DEFAULT_PERCENT } from "../lib/premium-pricing";
+import { productTitle } from "../lib/premium-product";
+import { nzDateTime, timeAgo, runState, JOB_LABELS, STATUS_BADGE, stylePhoto } from "../lib/admin-format";
 
+// Overview (Home): read-only dashboard, inspired by the Trends app's Overview.
+// LOADER = GET handler: everything comes from our own database, nothing is changed.
 export const loader = async ({ request }) => {
-  await authenticate.admin(request);
+  const { session } = await authenticate.admin(request);
+  const shop = session.shop;
 
-  return null;
-};
+  const groups = await prisma.premiumStyle.groupBy({ by: ["status"], where: { shop }, _count: { _all: true } });
+  const counts = Object.fromEntries(groups.map((g) => [g.status, g._count._all]));
+  const total = groups.reduce((n, g) => n + g._count._all, 0);
+  const attention = await prisma.premiumStyle.count({
+    where: { shop, OR: [{ status: { in: ["FAILED", "REMOVED"] } }, { lastError: { not: null } }] },
+  });
+  const skuCount = await prisma.premiumVariant.count({ where: { shop, shopifyVariantId: { not: null } } });
 
-export const action = async ({ request }) => {
-  const { admin } = await authenticate.admin(request);
-  const color = ["Red", "Orange", "Yellow", "Green"][
-    Math.floor(Math.random() * 4)
-  ];
-  const response = await admin.graphql(
-    `#graphql
-      mutation populateProduct($product: ProductCreateInput!) {
-        productCreate(product: $product) {
-          product {
-            id
-            title
-            handle
-            status
-            variants(first: 10) {
-              edges {
-                node {
-                  id
-                  price
-                  barcode
-                  createdAt
-                }
-              }
-            }
-            demoInfo: metafield(namespace: "$app", key: "demo_info") {
-              jsonValue
-            }
-          }
-        }
-      }`,
-    {
-      variables: {
-        product: {
-          title: `${color} Snowboard`,
-          metafields: [
-            {
-              namespace: "$app",
-              key: "demo_info",
-              value: "Created by React Router Template",
-            },
-          ],
-        },
-      },
-    },
-  );
-  const responseJson = await response.json();
-  const product = responseJson.data.productCreate.product;
-  const variantId = product.variants.edges[0].node.id;
-  const variantResponse = await admin.graphql(
-    `#graphql
-    mutation shopifyReactRouterTemplateUpdateVariant($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
-      productVariantsBulkUpdate(productId: $productId, variants: $variants) {
-        productVariants {
-          id
-          price
-          barcode
-          createdAt
-        }
-      }
-    }`,
-    {
-      variables: {
-        productId: product.id,
-        variants: [{ id: variantId, price: "100.00" }],
-      },
-    },
-  );
-  const variantResponseJson = await variantResponse.json();
-  const metaobjectResponse = await admin.graphql(
-    `#graphql
-    mutation shopifyReactRouterTemplateUpsertMetaobject($handle: MetaobjectHandleInput!, $values: JSON!) {
-      metaobjectUpsert(handle: $handle, values: $values) {
-        metaobject {
-          id
-          handle
-          values
-        }
-        userErrors {
-          field
-          message
-        }
-      }
-    }`,
-    {
-      variables: {
-        handle: {
-          type: "$app:example",
-          handle: "demo-entry",
-        },
-        values: {
-          title: "Demo Entry",
-          description:
-            "This metaobject was created by the Shopify app template to demonstrate the metaobject API.",
-        },
-      },
-    },
-  );
-  const metaobjectResponseJson = await metaobjectResponse.json();
+  const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+  let tokenSource;
+  try {
+    tokenSource = resolvePremiumToken(settings).source; // "settings" | "env" | "none"
+  } catch {
+    tokenSource = "error"; // saved token can't be read
+  }
+
+  const runs = await prisma.premiumSyncLog.findMany({
+    where: { shop },
+    orderBy: { startedAt: "desc" },
+    take: 6,
+    select: { id: true, job: true, startedAt: true, finishedAt: true, checked: true, updated: true, failed: true, message: true },
+  });
+  const lastSync = await prisma.premiumWatermark.findFirst({
+    where: { shop, feed: "stock" },
+    select: { lastSuccessAt: true, lastError: true },
+  });
+
+  const recent = await prisma.premiumStyle.findMany({
+    where: { shop, status: { not: "PENDING" } },
+    orderBy: { updatedAt: "desc" },
+    take: 6,
+    select: { style: true, title: true, status: true, updatedAt: true, lastError: true, rawJson: true },
+  });
+  const variantCounts = await prisma.premiumVariant.groupBy({
+    by: ["style"],
+    where: { shop, style: { in: recent.map((r) => r.style) } },
+    _count: { _all: true },
+  });
+  const variantsByStyle = Object.fromEntries(variantCounts.map((v) => [v.style, v._count._all]));
 
   return {
-    product: responseJson.data.productCreate.product,
-    variant: variantResponseJson.data.productVariantsBulkUpdate.productVariants,
-    metaobject: metaobjectResponseJson.data.metaobjectUpsert.metaobject,
+    now: new Date().toISOString(),
+    total,
+    counts,
+    attention,
+    skuCount,
+    tokenSource,
+    markup: settings?.pricingPercent ?? DEFAULT_PERCENT,
+    lastSync,
+    runs,
+    recent: recent.map((r) => ({
+      style: r.style,
+      title: r.title ? productTitle({ style: r.style, title: r.title }) : null, // same title as in Shopify
+      status: r.status,
+      updatedAt: r.updatedAt,
+      problem: r.lastError,
+      photo: stylePhoto(r.rawJson), // rawJson itself is NOT sent to the browser
+      variants: variantsByStyle[r.style] ?? 0,
+    })),
   };
 };
 
-export default function Index() {
-  const fetcher = useFetcher();
-  const shopify = useAppBridge();
-  const isLoading =
-    ["loading", "submitting"].includes(fetcher.state) &&
-    fetcher.formMethod === "POST";
+const TOKEN_BADGE = {
+  settings: { label: "Premium connected", tone: "success" },
+  env: { label: "Premium connected (.env)", tone: "success" },
+  none: { label: "No Premium token", tone: "critical" },
+  error: { label: "Token can't be read", tone: "critical" },
+};
 
-  useEffect(() => {
-    if (fetcher.data?.product?.id) {
-      shopify.toast.show("Product created");
-    }
-  }, [fetcher.data?.product?.id, shopify]);
-  const generateProduct = () => fetcher.submit({}, { method: "POST" });
+export default function Overview() {
+  const d = useLoaderData();
+  const token = TOKEN_BADGE[d.tokenSource];
+  const imported = d.counts.IMPORTED ?? 0;
+  const syncedPct = d.total ? Math.round((imported / d.total) * 100) : 0;
+  const lastRun = d.runs.find((r) => r.job === "sync");
+  const syncOk = d.lastSync?.lastSuccessAt && !d.lastSync?.lastError;
 
   return (
-    <s-page heading="Shopify app template">
-      <s-button slot="primary-action" onClick={generateProduct}>
-        Generate a product
+    <s-page heading="Overview" inlineSize="large">
+      <s-button slot="primary-action" variant="primary" href="/app/upload">
+        Manage styles
       </s-button>
 
-      <s-section heading="Congrats on creating a new Shopify app 🎉">
-        <s-paragraph>
-          This embedded app template uses{" "}
-          <s-link
-            href="https://shopify.dev/docs/apps/tools/app-bridge"
-            target="_blank"
-          >
-            App Bridge
-          </s-link>{" "}
-          interface examples like an{" "}
-          <s-link href="/app/additional">additional page in the app nav</s-link>
-          , as well as an{" "}
-          <s-link
-            href="https://shopify.dev/docs/api/admin-graphql"
-            target="_blank"
-          >
-            Admin GraphQL
-          </s-link>{" "}
-          mutation demo, to provide a starting point for app development.
-        </s-paragraph>
-      </s-section>
-      <s-section heading="Get started with products">
-        <s-paragraph>
-          Generate a product with GraphQL and get the JSON output for that
-          product. Learn more about the{" "}
-          <s-link
-            href="https://shopify.dev/docs/api/admin-graphql/latest/mutations/productCreate"
-            target="_blank"
-          >
-            productCreate
-          </s-link>{" "}
-          mutation in our API references. Includes a product{" "}
-          <s-link
-            href="https://shopify.dev/docs/apps/build/custom-data/metafields"
-            target="_blank"
-          >
-            metafield
-          </s-link>{" "}
-          and{" "}
-          <s-link
-            href="https://shopify.dev/docs/apps/build/custom-data/metaobjects"
-            target="_blank"
-          >
-            metaobject
-          </s-link>
-          .
-        </s-paragraph>
-        <s-stack direction="inline" gap="base">
-          <s-button
-            onClick={generateProduct}
-            {...(isLoading ? { loading: true } : {})}
-          >
-            Generate a product
-          </s-button>
-          {fetcher.data?.product && (
-            <s-button
-              onClick={() => {
-                shopify.intents.invoke?.("edit:shopify/Product", {
-                  value: fetcher.data?.product?.id,
-                });
-              }}
-              target="_blank"
-              variant="tertiary"
-            >
-              Edit product
-            </s-button>
-          )}
+      {/* Header card, like the Trends app's "Supplier-to-Shopify overview" */}
+      <s-section>
+        <s-stack direction="inline" justifyContent="space-between" alignItems="start" gap="base">
+          <s-stack gap="small-200">
+            <s-text color="subdued" type="strong">PREMIUM APPAREL OPERATIONS</s-text>
+            <s-heading fontSize="large-200">Supplier-to-Shopify overview</s-heading>
+            <s-paragraph color="subdued">
+              Upload style codes, fetch them from Premium, import them to Shopify as drafts. Stock
+              and prices then update every hour.
+            </s-paragraph>
+          </s-stack>
+          <s-stack gap="small-200" alignItems="end">
+            <s-badge tone={token.tone}>{token.label}</s-badge>
+            <s-badge>Markup {d.markup}%</s-badge>
+          </s-stack>
         </s-stack>
-        {fetcher.data?.product && (
-          <s-section heading="productCreate mutation">
-            <s-stack direction="block" gap="base">
-              <s-box
-                padding="base"
-                borderWidth="base"
-                borderRadius="base"
-                background="subdued"
-              >
-                <pre
-                  style={{
-                    margin: 0,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  <code>{JSON.stringify(fetcher.data.product, null, 2)}</code>
-                </pre>
-              </s-box>
+        {d.tokenSource === "none" || d.tokenSource === "error" ? (
+          <s-banner tone="critical">
+            Fetch, Import and Sync are blocked until a Premium token is saved in{" "}
+            <s-link href="/app/settings">Settings</s-link>.
+          </s-banner>
+        ) : null}
+      </s-section>
 
-              <s-heading>productVariantsBulkUpdate mutation</s-heading>
-              <s-box
-                padding="base"
-                borderWidth="base"
-                borderRadius="base"
-                background="subdued"
-              >
-                <pre
-                  style={{
-                    margin: 0,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  <code>{JSON.stringify(fetcher.data.variant, null, 2)}</code>
-                </pre>
-              </s-box>
-
-              <s-heading>metaobjectUpsert mutation</s-heading>
-              <s-box
-                padding="base"
-                borderWidth="base"
-                borderRadius="base"
-                background="subdued"
-              >
-                <pre
-                  style={{
-                    margin: 0,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  <code>
-                    {JSON.stringify(fetcher.data.metaobject, null, 2)}
-                  </code>
-                </pre>
-              </s-box>
+      {/* Four number cards */}
+      <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
+        {[
+          { label: "Premium styles", value: d.total, caption: "From all uploaded sheets" },
+          { label: "Ready to import", value: d.counts.FETCHED ?? 0, caption: `${d.counts.PENDING ?? 0} still to fetch` },
+          { label: "In Shopify", value: imported, caption: `${d.skuCount.toLocaleString("en-NZ")} SKUs kept up to date` },
+          {
+            label: "Needs attention",
+            value: d.attention,
+            caption: "Failed, deleted or with a problem",
+            tone: d.attention ? "critical" : "success",
+          },
+        ].map((card) => (
+          <s-box key={card.label} padding="base" background="base" border="base" borderRadius="base">
+            <s-stack gap="small-200">
+              <s-stack direction="inline" justifyContent="space-between" alignItems="center">
+                <s-text color="subdued">{card.label}</s-text>
+                {card.tone ? <s-badge tone={card.tone}>{card.tone === "critical" ? "Check" : "OK"}</s-badge> : null}
+              </s-stack>
+              <s-heading fontSize="large-300">{card.value.toLocaleString("en-NZ")}</s-heading>
+              <s-text color="subdued">{card.caption}</s-text>
             </s-stack>
-          </s-section>
+          </s-box>
+        ))}
+      </s-grid>
+
+      <s-grid gridTemplateColumns="repeat(auto-fit, minmax(320px, 1fr))" gap="base" paddingBlockStart="base">
+        {/* Status breakdown */}
+        <s-section heading="Style status">
+          <s-badge slot="primary-action" tone={syncedPct === 100 ? "success" : "info"}>
+            {syncedPct}% in Shopify
+          </s-badge>
+          <s-stack gap="base">
+            {Object.entries(STATUS_BADGE).map(([status, badge]) => {
+              const n = d.counts[status] ?? 0;
+              return (
+                <s-stack key={status} gap="small-300">
+                  <s-stack direction="inline" justifyContent="space-between">
+                    <s-text>{badge.label}</s-text>
+                    <s-text type="strong">{n}</s-text>
+                  </s-stack>
+                  <s-progress value={n} max={Math.max(d.total, 1)} tone={badge.tone === "critical" ? "critical" : undefined} accessibilityLabel={`${badge.label}: ${n}`} />
+                </s-stack>
+              );
+            })}
+          </s-stack>
+        </s-section>
+
+        {/* Sync health + latest runs */}
+        <s-section heading="Stock & price sync">
+          <s-badge slot="primary-action" tone={syncOk ? "success" : lastRun ? "critical" : "neutral"}>
+            {syncOk ? "Healthy" : lastRun ? "Check" : "Not run yet"}
+          </s-badge>
+          <s-paragraph>
+            Runs every hour. Last successful sync:{" "}
+            <s-text type="strong">{d.lastSync?.lastSuccessAt ? timeAgo(d.lastSync.lastSuccessAt, d.now) : "never"}</s-text>
+            {d.lastSync?.lastSuccessAt ? ` (${nzDateTime(d.lastSync.lastSuccessAt)})` : ""}.
+          </s-paragraph>
+          {d.lastSync?.lastError ? <s-banner tone="critical">Last error: {d.lastSync.lastError}</s-banner> : null}
+          <s-stack gap="small">
+            {d.runs.length === 0 ? <s-text color="subdued">No runs yet.</s-text> : null}
+            {d.runs.map((r) => {
+              const state = runState(r);
+              return (
+                <s-box key={r.id} paddingBlock="small-200" borderStyle="none none solid none" borderWidth="base" borderColor="base">
+                  <s-stack direction="inline" justifyContent="space-between" alignItems="center" gap="base">
+                    <s-stack gap="small-300">
+                      <s-text type="strong">{JOB_LABELS[r.job] ?? r.job}</s-text>
+                      <s-text color="subdued">
+                        {nzDateTime(r.startedAt)} · {r.checked} checked · {r.updated} updated · {r.failed} failed
+                      </s-text>
+                    </s-stack>
+                    <s-badge tone={state.tone}>{state.label}</s-badge>
+                  </s-stack>
+                </s-box>
+              );
+            })}
+          </s-stack>
+        </s-section>
+      </s-grid>
+
+      {/* Recently updated styles */}
+      <s-section heading="Recently updated styles">
+        <s-button slot="primary-action" href="/app/upload">
+          View all
+        </s-button>
+        {d.recent.length === 0 ? (
+          <s-paragraph color="subdued">
+            Nothing yet. Start on <s-link href="/app/upload">Premium styles</s-link> by uploading a sheet of style codes.
+          </s-paragraph>
+        ) : (
+          <s-stack gap="small">
+            {d.recent.map((r) => {
+              const badge = STATUS_BADGE[r.status] ?? { label: r.status, tone: "neutral" };
+              return (
+                <s-box key={r.style} paddingBlock="small-200" borderStyle="none none solid none" borderWidth="base" borderColor="base">
+                  <s-stack direction="inline" justifyContent="space-between" alignItems="center" gap="base">
+                    <s-stack direction="inline" alignItems="center" gap="base">
+                      <s-thumbnail src={r.photo ?? undefined} alt={r.title ?? r.style} size="small" />
+                      <s-stack gap="small-300">
+                        <s-text type="strong">{r.title ?? r.style}</s-text>
+                        <s-text color="subdued">
+                          {r.style} · {r.variants} variants · {nzDateTime(r.updatedAt)}
+                        </s-text>
+                        {r.problem ? <s-text tone="critical">{r.problem}</s-text> : null}
+                      </s-stack>
+                    </s-stack>
+                    <s-badge tone={badge.tone}>{badge.label}</s-badge>
+                  </s-stack>
+                </s-box>
+              );
+            })}
+          </s-stack>
         )}
-      </s-section>
-
-      <s-section slot="aside" heading="App template specs">
-        <s-paragraph>
-          <s-text>Framework: </s-text>
-          <s-link href="https://reactrouter.com/" target="_blank">
-            React Router
-          </s-link>
-        </s-paragraph>
-        <s-paragraph>
-          <s-text>Interface: </s-text>
-          <s-link
-            href="https://shopify.dev/docs/api/app-home/using-polaris-components"
-            target="_blank"
-          >
-            Polaris web components
-          </s-link>
-        </s-paragraph>
-        <s-paragraph>
-          <s-text>API: </s-text>
-          <s-link
-            href="https://shopify.dev/docs/api/admin-graphql"
-            target="_blank"
-          >
-            GraphQL
-          </s-link>
-        </s-paragraph>
-        <s-paragraph>
-          <s-text>Custom data: </s-text>
-          <s-link
-            href="https://shopify.dev/docs/apps/build/custom-data"
-            target="_blank"
-          >
-            Metafields &amp; metaobjects
-          </s-link>
-        </s-paragraph>
-        <s-paragraph>
-          <s-text>Database: </s-text>
-          <s-link href="https://www.prisma.io/" target="_blank">
-            Prisma
-          </s-link>
-        </s-paragraph>
-      </s-section>
-
-      <s-section slot="aside" heading="Next steps">
-        <s-unordered-list>
-          <s-list-item>
-            Build an{" "}
-            <s-link
-              href="https://shopify.dev/docs/apps/getting-started/build-app-example"
-              target="_blank"
-            >
-              example app
-            </s-link>
-          </s-list-item>
-          <s-list-item>
-            Explore Shopify&apos;s API with{" "}
-            <s-link
-              href="https://shopify.dev/docs/apps/tools/graphiql-admin-api"
-              target="_blank"
-            >
-              GraphiQL
-            </s-link>
-          </s-list-item>
-        </s-unordered-list>
       </s-section>
     </s-page>
   );
 }
 
-export const headers = (headersArgs) => {
-  return boundary.headers(headersArgs);
-};
+export const headers = (headersArgs) => boundary.headers(headersArgs);

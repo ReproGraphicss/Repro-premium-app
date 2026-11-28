@@ -1,0 +1,60 @@
+// Small display helpers shared by the admin pages. Pure functions (safe in the browser).
+
+// Dates in New Zealand time, so the server and the browser always print the same text.
+export function nzDateTime(value) {
+  if (!value) return "—";
+  return new Date(value).toLocaleString("en-NZ", {
+    timeZone: "Pacific/Auckland",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+// "3 min", "2 h", "5 days" — how long ago, from a fixed "now" passed by the loader.
+export function timeAgo(value, now) {
+  if (!value) return "never";
+  const minutes = Math.max(0, Math.round((new Date(now) - new Date(value)) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+// Run duration: "45 s", "3 min 12 s"
+export function duration(start, end) {
+  if (!start || !end) return "in progress";
+  const seconds = Math.max(0, Math.round((new Date(end) - new Date(start)) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+// A PremiumSyncLog row → "running" | "failed" | "completed" (+ badge tone)
+export function runState(log) {
+  if (!log.finishedAt) return { label: "running", tone: "info" };
+  if (log.failed > 0 || /fail/i.test(log.message ?? "")) return { label: "needs attention", tone: "critical" };
+  return { label: "completed", tone: "success" };
+}
+
+export const JOB_LABELS = { sync: "Stock & price sync", fetch: "Fetch from Premium", import: "Import to Shopify" };
+
+// Style status → badge label + tone (same words staff see everywhere)
+export const STATUS_BADGE = {
+  PENDING: { label: "Uploaded", tone: "neutral" },
+  FETCHED: { label: "Ready to import", tone: "info" },
+  IMPORTED: { label: "In Shopify", tone: "success" },
+  FAILED: { label: "Failed", tone: "critical" },
+  REMOVED: { label: "Deleted in Shopify", tone: "warning" },
+};
+
+// First photo of a saved Premium style (hero, else first colour photo), or null
+export function stylePhoto(rawJson) {
+  try {
+    const raw = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
+    return raw?.hero?.[0] || raw?.colours?.find((c) => c.images?.length)?.images?.[0] || null;
+  } catch {
+    return null;
+  }
+}
