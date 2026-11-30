@@ -10,8 +10,7 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import process from "node:process";
 import { unauthenticated } from "../shopify.server";
-import prisma from "../db.server";
-import { runPremiumSync } from "../lib/premium-sync.server";
+import { cronShops, runPremiumSync } from "../lib/premium-sync.server";
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -39,16 +38,11 @@ export const action = async ({ request }) => {
     return json({ error: "Unauthorized" }, 401);
   }
 
-  // Every shop that has products imported by this app
-  const shops = (
-    await prisma.premiumStyle.findMany({
-      where: { status: "IMPORTED", shopifyProductId: { not: null } },
-      distinct: ["shop"],
-      select: { shop: true },
-    })
-  ).map((r) => r.shop);
+  // Stores with imported products where the app is still installed (like Trends).
+  // Uninstalled stores are reported as skipped, not as failures.
+  const { shops, skipped } = await cronShops();
 
-  const results = [];
+  const results = skipped.map((shop) => ({ shop, ok: true, skipped: true, message: "Skipped: app not installed" }));
   for (const shop of shops) {
     try {
       const { admin } = await unauthenticated.admin(shop);

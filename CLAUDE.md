@@ -257,6 +257,15 @@ Next:
      `embedded` on AppProvider NOT added: our library v4 only takes `apiKey` (Trends is on
      v1). `shopify.app.production.toml` is made in H6 by `shopify app config link` (it needs
      the new app's client_id); its intended content is in the README.
+   - **P4 DONE (30 Nov 2026):** `cronShops()` in premium-sync.server.js (like Trends'
+     getConnectedShopSettings): the timer syncs stores with imported products AND an offline
+     session; uninstalled stores are reported "Skipped: app not installed" (ok, not a
+     failure). `syncRunningElsewhere()`: before a sync, PremiumSyncLog is checked — an
+     unfinished sync < 30 min old (`STUCK_AFTER_MINUTES`) → "already running"; an older one
+     is closed "Stopped: … did not finish", failed 1 (the in-memory Set stays for the same
+     process). Tested with a fake store `p4-test.myshopify.com` on the dev DB (7/7 pass;
+     its style left as FAILED, nothing deleted). Real dev-store sync not re-run: the saved
+     dev session had expired — opening the app renews it.
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In

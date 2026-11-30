@@ -12,6 +12,7 @@ import prisma from "../db.server";
 import { requirePremiumToken, premiumGet } from "./premium.server";
 import { gql, throwUserErrors, setStock, resolveStockLocation } from "./premium-import.server";
 import { planSync } from "./premium-sync.js";
+import { STUCK_AFTER_MINUTES } from "./admin-format.js";
 
 const FEEDS = ["stock", "prices"];
 const running = new Set(); // shops currently syncing (stops the button and the timer overlapping)
@@ -85,6 +86,59 @@ async function saveBookmarks(shop, asOfByFeed, error = null) {
   }
 }
 
+// Which stores the hourly timer syncs (like the Trends app's getConnectedShopSettings):
+// stores with imported products AND the app still installed (a saved offline session).
+// Uninstalling deletes the session (webhooks.app.uninstalled.jsx), so those stores are
+// listed as skipped instead of failing every hour.
+// Returns { shops: [...], skipped: [...] }.
+export async function cronShops() {
+  const withProducts = (
+    await prisma.premiumStyle.findMany({
+      where: { status: "IMPORTED", shopifyProductId: { not: null } },
+      distinct: ["shop"],
+      select: { shop: true },
+    })
+  ).map((r) => r.shop);
+  if (!withProducts.length) return { shops: [], skipped: [] };
+  const installed = new Set(
+    (
+      await prisma.session.findMany({
+        where: { isOnline: false, shop: { in: withProducts } },
+        distinct: ["shop"],
+        select: { shop: true },
+      })
+    ).map((r) => r.shop),
+  );
+  return {
+    shops: withProducts.filter((shop) => installed.has(shop)),
+    skipped: withProducts.filter((shop) => !installed.has(shop)),
+  };
+}
+
+// Database "already running" check (like the Trends app's cronSyncLog check). The `running`
+// Set above only knows about THIS server process and is forgotten on a restart; the
+// PremiumSyncLog table survives both.
+//   • a sync started less than STUCK_AFTER_MINUTES ago and not finished → still running
+//   • an older one that never finished (server died mid-run) → closed as "Stopped", failed = 1,
+//     so the Activity page shows it in red instead of "running" forever. Safe: the bookmarks
+//     were not saved, so the next sync repeats its changes.
+async function syncRunningElsewhere(shop) {
+  const cutoff = new Date(Date.now() - STUCK_AFTER_MINUTES * 60 * 1000);
+  await prisma.premiumSyncLog.updateMany({
+    where: { shop, job: "sync", finishedAt: null, startedAt: { lt: cutoff } },
+    data: {
+      finishedAt: new Date(),
+      failed: 1,
+      message: "Stopped: this sync did not finish (the server probably restarted). The next sync repeats its changes.",
+    },
+  });
+  const active = await prisma.premiumSyncLog.findFirst({
+    where: { shop, job: "sync", finishedAt: null, startedAt: { gte: cutoff } },
+    select: { id: true },
+  });
+  return Boolean(active);
+}
+
 /**
  * Runs one sync for a shop.
  * @param {object} admin  Shopify Admin API client (from authenticate.admin or unauthenticated.admin)
@@ -95,12 +149,22 @@ async function saveBookmarks(shop, asOfByFeed, error = null) {
  * @returns {Promise<{ ok: boolean, message: string, summary?: object }>}
  */
 export async function runPremiumSync(admin, shop, { full = false, repriceAll = false } = {}) {
-  if (running.has(shop)) {
-    return { ok: false, message: "A sync is already running for this store. Try again in a minute." };
-  }
+  const busy = { ok: false, message: "A sync is already running for this store. Try again in a minute." };
+  if (running.has(shop)) return busy; // same server process
   running.add(shop);
 
-  const log = await prisma.premiumSyncLog.create({ data: { shop, job: "sync" } });
+  let log;
+  try {
+    // Another server process, or a run from before a restart? (checked in the database)
+    if (await syncRunningElsewhere(shop)) {
+      running.delete(shop);
+      return busy;
+    }
+    log = await prisma.premiumSyncLog.create({ data: { shop, job: "sync" } });
+  } catch (error) {
+    running.delete(shop);
+    throw error;
+  }
   try {
     // Only imported styles have Shopify products to update
     const imported = await prisma.premiumStyle.findMany({
