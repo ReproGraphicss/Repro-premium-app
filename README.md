@@ -77,7 +77,7 @@ Same Hostinger account as the Trends app, but its **own** sub-domain and databas
    npm run build:hostinger
    ```
 
-   (Prisma client for MySQL → app build. No database access during the build: Hostinger's build machine may not log in to MySQL.)
+   (Prisma client for MySQL → app build → copy `prisma/production` into `build/prisma-production`. No database access during the build: Hostinger's build machine may not log in to MySQL. The copy is needed because Hostinger does not deploy the `prisma/` folder.)
 5. Entry file `server.mjs` (start command `npm run start:hostinger` where one is asked for). At start-up it first runs `prisma migrate deploy` (only for a `mysql://` `DATABASE_URL`), then loads the app. If the migration fails, every page answers 503 "Application failed to initialize" and the runtime log shows Prisma's error.
 6. Check the health address. It should show `"ok": true` and `"database": "ok"`:
 

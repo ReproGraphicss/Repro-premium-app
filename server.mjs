@@ -5,10 +5,11 @@
 // React Router app that `npm run build` made in ./build.
 // Local development does NOT use this file (`shopify app dev` runs its own server).
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { PassThrough } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import compression from "compression";
 import express from "express";
 import morgan from "morgan";
@@ -72,14 +73,35 @@ function onListen() {
 // running app is. `migrate deploy` only applies migration files that have not run yet
 // (never `db push`). Only for MySQL, so local runs with SQLite skip it.
 // While it runs, every request gets 503 "Application is starting".
+// Hostinger does not deploy the `prisma/` folder, so the build also copies it into
+// build/prisma-production (scripts/copy-production-prisma.mjs). Use whichever exists.
+const SCHEMA_CANDIDATES = ["prisma/production/schema.prisma", "build/prisma-production/schema.prisma"];
+
+function findProductionSchema() {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const base of [here, process.cwd()]) {
+    for (const relative of SCHEMA_CANDIDATES) {
+      const full = path.join(base, relative);
+      if (existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+
 function runMigrations() {
   if (!String(process.env.DATABASE_URL || "").startsWith("mysql://")) return Promise.resolve();
-  console.log("[premium-server] Applying database migrations (prisma migrate deploy)…");
+  const schema = findProductionSchema();
+  if (!schema) {
+    return Promise.reject(
+      new Error(`Production schema not found (looked for ${SCHEMA_CANDIDATES.join(" and ")}). Was the app built with npm run build:hostinger?`),
+    );
+  }
+  console.log(`[premium-server] Applying database migrations (prisma migrate deploy, ${path.relative(process.cwd(), schema)})…`);
   const prismaCli = path.resolve("node_modules/prisma/build/index.js");
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
-      [prismaCli, "migrate", "deploy", "--schema", "prisma/production/schema.prisma"],
+      [prismaCli, "migrate", "deploy", "--schema", schema],
       { timeout: 120_000, env: process.env },
       (error, stdout, stderr) => {
         // Prisma's own output never contains the database password

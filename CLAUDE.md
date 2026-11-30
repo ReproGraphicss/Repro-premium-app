@@ -295,6 +295,14 @@ Next:
      (production schema, only for `mysql://` URLs) before loading the app; on failure → 503
      "Application failed to initialize" + Prisma error in the runtime log. Rehearsed
      locally (SQLite skips it; unreachable MySQL → 503, server stays up).
+     DNS: `reprographics.co.nz` is at 1st Domains; Farhan added A `premium` → 88.223.89.76
+     (same Hostinger server as Trends; root/www still Shopify). Runtime log then showed
+     "Could not load --schema prisma/production/schema.prisma": Hostinger deploys only
+     build/, node_modules, package.json, server.mjs — NOT prisma/. Fix:
+     `scripts/copy-production-prisma.mjs` (last step of build:hostinger) copies it to
+     `build/prisma-production`; server.mjs uses whichever schema path exists. Rehearsed in a
+     folder with only those files: schema found, reaches the DB step. Hostinger's lsnode
+     stops the app after 300 s idle and restarts it on the next request (normal).
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
