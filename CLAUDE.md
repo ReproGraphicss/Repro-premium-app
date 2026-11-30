@@ -266,6 +266,17 @@ Next:
      process). Tested with a fake store `p4-test.myshopify.com` on the dev DB (7/7 pass;
      its style left as FAILED, nothing deleted). Real dev-store sync not re-run: the saved
      dev session had expired — opening the app renews it.
+   - **P5 DONE (30 Nov 2026), production rehearsal:** fresh clone from GitHub (no `.env`,
+     no `.sqlite` in git) → `npm ci` (npm 11 skipped install scripts incl. Prisma engines;
+     harmless: `prisma generate` downloads its engine) → MySQL client generated → build OK.
+     `migrate deploy` without MySQL → `P1001: Can't reach database server` (expected).
+     Started with no database: `/health` → 503 `database: error`, then Shopify's session
+     storage start-up check exits the process (`MissingSessionTableError`, exit 1) — library
+     behaviour, same as Trends; on Hostinger the build migrates before start. Local
+     `server.mjs` + real CRON_SECRET → `/cron/premium` 200, dev store "232 SKUs checked"
+     (1.5 s). Not testable locally (no MySQL/Docker): `migrate deploy` on a real MySQL — first
+     run is H2. README has a Troubleshooting section for these.
+   - **P1–P5 complete. Next: H2 on Hostinger (Farhan in hPanel, Claude guides).**
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In

@@ -141,6 +141,12 @@ Create one **Custom** cron job in hPanel, every hour (`0 * * * *`):
 
 Replace `YOUR_CRON_SECRET` with the server's `CRON_SECRET`. The address answers 405 to GET and 401 to a missing or wrong secret. Each run appears on the app's **Activity** page; a warning shows there when no sync has succeeded for 2 hours.
 
+## Troubleshooting on Hostinger
+
+- **The app keeps restarting, or the build stops with `P1001: Can't reach database server`**: check `DATABASE_URL` (host, user, password, database `repro_premium`). At start-up Shopify's session library checks the `Session` table and stops the app if MySQL can't be reached (it logs `MissingSessionTableError`). `/health` shows `"database": "error"` until it works.
+- **The build log says npm skipped install scripts** (`npm warn install-scripts … prisma … esbuild`): newer npm versions do this. It was harmless in testing: `prisma generate` downloads its engine itself. If the build fails at `prisma generate`, that is the place to look.
+- **`/health` answers 503 "Application is starting"**: normal for a second or two after a deploy or restart.
+
 ## Important files
 
 - `server.mjs`: production server (Hostinger), with the Hostinger stdin fix from the Trends app.
