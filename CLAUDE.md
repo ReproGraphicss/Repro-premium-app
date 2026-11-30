@@ -238,7 +238,19 @@ Next:
      --from-empty`, lock = mysql). `app/lib/schema-match.test.js` fails if the two schemas
      drift (59 tests). Local SQLite unchanged. Never run `prisma generate` with the
      production schema locally.
-   - P2 `server.mjs` + build/start scripts + `/health`; P3 production toml, env example,
+   - **P2 DONE (30 Nov 2026):** `server.mjs` (Trends pattern: Express, stdin `open EEXIST`
+     fix, compression, static caching, 503 "starting", morgan "tiny" = no headers in logs,
+     no x-powered-by); `app/routes/health.jsx` (`/health` → `{ ok, service, database }`,
+     also pings the DB, 503 if it fails, no error details); scripts `build:hostinger` =
+     prisma generate + `migrate deploy` with the production schema + react-router build,
+     `start:hostinger` = `node server.mjs`; express 4.22.3, compression 1.8.2, morgan 1.12.1,
+     @react-router/express 7.18.2 pinned as direct deps (already installed via
+     @react-router/serve). Local rehearsal (`node --env-file=.env server.mjs`, PORT 3123):
+     /health 200 db ok, cron GET 405, POST without/wrong secret 401, gzip on, no
+     x-powered-by, /app without Shopify login refused (410). Note for H2: npm 11 skips
+     install scripts (prisma preinstall, esbuild postinstall) unless approved — check the
+     Hostinger build log.
+   - P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
    `app.settings.jsx`, Save settings compares the old and new markup; if it changed it runs
