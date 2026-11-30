@@ -250,7 +250,14 @@ Next:
      x-powered-by, /app without Shopify login refused (410). Note for H2: npm 11 skips
      install scripts (prisma preinstall, esbuild postinstall) unless approved — check the
      Hostinger build log.
-   - P3 production toml, env example,
+   - **P3 DONE (30 Nov 2026):** `hostinger.env.example` (names only; SCOPES = toml scopes;
+     no PREMIUM_TOKEN on the server) and `README.md` rewritten like Trends' (what it does,
+     env table, local dev, two schemas, Hostinger steps, cron command
+     `curl -fsS --max-time 60 -X POST -H "Authorization: Bearer …" …/cron/premium`, hourly).
+     `embedded` on AppProvider NOT added: our library v4 only takes `apiKey` (Trends is on
+     v1). `shopify.app.production.toml` is made in H6 by `shopify app config link` (it needs
+     the new app's client_id); its intended content is in the README.
+   - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
    `app.settings.jsx`, Save settings compares the old and new markup; if it changed it runs
