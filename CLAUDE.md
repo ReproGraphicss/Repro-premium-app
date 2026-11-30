@@ -204,6 +204,42 @@ Done:
 Next:
 1. Schedule `POST /cron/premium` every hour once the app is hosted (Hostinger cron or
    an external scheduler), with CRON_SECRET in the server's environment variables.
+   **Hosting decided (Build Guide + Trends review docs, confirmed 28 Nov 2026):** the SAME
+   Hostinger account/plan that runs Trends as a Node 22 web app at
+   integrations.reprographics.co.nz (so the plan supports Node.js web apps; Hostinger
+   cron calls protected URLs). Premium gets its OWN sub-domain `premium.reprographics.co.nz`
+   and its OWN MySQL database `repro_premium` — never reuse Trends' sub-domain or database.
+   Hostinger limits: 120 s per request, no background workers (cron only), Node processes
+   share the plan's process limit with Trends. Plan H1–H7:
+   H1 Prisma → MySQL (`@db.LongText` for `rawJson`, `@db.Text` for errors/messages, new
+   MySQL migration baseline); H2 Hostinger Node.js app from GitHub `main` (build
+   `npm run build`, start `npm run setup && npm run start` = `prisma migrate deploy`, never
+   `db push`); H3 env vars in hPanel: SHOPIFY_API_KEY, SHOPIFY_API_SECRET, SHOPIFY_APP_URL,
+   SCOPES, DATABASE_URL, ENCRYPTION_KEY, CRON_SECRET, NODE_ENV (Premium token saved in
+   Settings, not env); H4 test hosting with the dev app on the dev store; H5 one hourly
+   Hostinger cron → `POST /cron/premium` (one route does stock + prices, unlike the Build
+   Guide's older two-timer idea); H6 production app via `shopify app config link` → new app
+   "Repro Premium Apparel", URL https://premium.reprographics.co.nz, `shopify app deploy`,
+   custom distribution to repro-graphics-4 (separate app, because `shopify app dev`
+   rewrites the dev app's URLs); H7 Farhan installs on live + Settings (rule 1).
+   **Trends code review (30 Nov 2026, zip read-only in scratchpad, nothing run):** copy its
+   hosting structure — `server.mjs` (Express, Hostinger stdin `open EEXIST` fix, 503 while
+   starting), MySQL `schema.production.prisma`, `build:hostinger`/`start:hostinger`, `/health`,
+   `shopify.app.production.toml` (`automatically_update_urls_on_dev = false`,
+   `/auth/callback`), `hostinger.env.example`, README cron commands, cron = shops with an
+   offline session + DB "already running" check. Do NOT copy: `db push --accept-data-loss`,
+   encryption key falling back to SHOPIFY_API_SECRET, public CORS `*` storefront endpoints
+   (cost/markup exposed), cron via GET, demo template config in the toml.
+   Plan P1–P5 (then H2–H7):
+   - **P1 DONE (30 Nov 2026):** `prisma/production/schema.prisma` (MySQL, same tables as
+     `prisma/schema.prisma` + `@db` sizes: rawJson LongText, token/errors Text, IDs
+     VarChar(255); extra `@@index([shop, startedAt])` on PremiumSyncLog) and its own
+     `prisma/production/migrations/20261130000000_init` (made with `prisma migrate diff
+     --from-empty`, lock = mysql). `app/lib/schema-match.test.js` fails if the two schemas
+     drift (59 tests). Local SQLite unchanged. Never run `prisma generate` with the
+     production schema locally.
+   - P2 `server.mjs` + build/start scripts + `/health`; P3 production toml, env example,
+     README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
    `app.settings.jsx`, Save settings compares the old and new markup; if it changed it runs
    `runPremiumSync(admin, shop, { repriceAll: true })` straight away (banner: "Prices

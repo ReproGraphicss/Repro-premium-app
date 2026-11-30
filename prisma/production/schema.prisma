@@ -1,0 +1,118 @@
+// PRODUCTION database schema (MySQL on Hostinger).
+//
+// Same tables and fields as prisma/schema.prisma (SQLite, used on your computer), plus the
+// exact MySQL column sizes, like the Trends app's schema.production.prisma.
+// MySQL's default text column is only 191 characters, so long values need @db.Text /
+// @db.LongText.
+//
+// KEEP BOTH FILES IN STEP: when you add or change a field, change it in both files.
+// app/lib/schema-match.test.js fails if they differ.
+//
+// Server only. Never run `prisma generate --schema prisma/production/schema.prisma` on your
+// computer (it would switch your local app to MySQL). On Hostinger the build runs:
+//   prisma generate --schema prisma/production/schema.prisma
+//   prisma migrate deploy --schema prisma/production/schema.prisma
+// Never `prisma db push --accept-data-loss` (CLAUDE.md rule 7).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// Shopify's login sessions (template table; the sizes match the Trends production schema)
+model Session {
+  id                  String    @id @db.VarChar(255)
+  shop                String    @db.VarChar(255)
+  state               String    @db.VarChar(255)
+  isOnline            Boolean   @default(false)
+  scope               String?   @db.Text
+  expires             DateTime?
+  accessToken         String    @db.Text
+  userId              BigInt?
+  firstName           String?   @db.VarChar(255)
+  lastName            String?   @db.VarChar(255)
+  email               String?   @db.VarChar(255)
+  accountOwner        Boolean   @default(false)
+  locale              String?   @db.VarChar(50)
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?   @db.Text
+  refreshTokenExpires DateTime?
+}
+
+// Settings for the Premium connection (one row per store)
+model PremiumSettings {
+  shop           String  @id @db.VarChar(255)
+  encryptedToken String? @db.Text
+  pricingRule    String  @default("markup") @db.VarChar(20) // "markup" or "margin"
+  pricingPercent Float   @default(40)
+  locationId     String? @db.VarChar(255)
+  templateSuffix String? @db.VarChar(255)
+}
+
+// One row per Premium style, e.g. 101CVC
+model PremiumStyle {
+  id               String    @id @default(cuid()) @db.VarChar(30)
+  shop             String    @db.VarChar(255)
+  style            String    @db.VarChar(50)
+  title            String?   @db.Text
+  brand            String?   @db.VarChar(255)
+  category         String?   @db.VarChar(255)
+  rawJson          String?   @db.LongText // Premium's full style data (can be large)
+  status           String    @default("PENDING") @db.VarChar(20) // PENDING, FETCHED, IMPORTED, FAILED, REMOVED
+  lastError        String?   @db.Text
+  shopifyProductId String?   @db.VarChar(255)
+  importedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([shop, style])
+}
+
+// One row per Premium SKU, e.g. A101CVC2BL-LS
+model PremiumVariant {
+  id               String  @id @default(cuid()) @db.VarChar(30)
+  shop             String  @db.VarChar(255)
+  sku              String  @db.VarChar(100)
+  style            String  @db.VarChar(50)
+  colour           String  @db.VarChar(255)
+  size             String  @db.VarChar(50)
+  cost             String  @db.VarChar(20)
+  stock            Int     @default(0)
+  removed          Boolean @default(false)
+  shopifyVariantId String? @db.VarChar(255)
+  inventoryItemId  String? @db.VarChar(255)
+
+  @@unique([shop, sku])
+  @@index([shop, style])
+}
+
+// Bookmarks: "last time we checked stock / prices"
+model PremiumWatermark {
+  shop          String    @db.VarChar(255)
+  feed          String    @db.VarChar(30)
+  asOf          String?   @db.VarChar(100)
+  lastSuccessAt DateTime?
+  lastError     String?   @db.Text
+
+  @@id([shop, feed])
+}
+
+// A record of every sync run, for the Activity screen
+model PremiumSyncLog {
+  id         String    @id @default(cuid()) @db.VarChar(30)
+  shop       String    @db.VarChar(255)
+  job        String    @db.VarChar(30)
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  checked    Int       @default(0)
+  updated    Int       @default(0)
+  failed     Int       @default(0)
+  message    String?   @db.Text
+
+  @@index([shop, startedAt]) // the Activity page lists runs newest first, per store
+}
