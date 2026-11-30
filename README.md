@@ -77,14 +77,8 @@ Same Hostinger account as the Trends app, but its **own** sub-domain and databas
    npm run build:hostinger
    ```
 
-   (Prisma client for MySQL → `prisma migrate deploy` → app build.)
-5. Start command:
-
-   ```
-   npm run start:hostinger
-   ```
-
-   (`node server.mjs`, the production Express server.)
+   (Prisma client for MySQL → app build. No database access during the build: Hostinger's build machine may not log in to MySQL.)
+5. Entry file `server.mjs` (start command `npm run start:hostinger` where one is asked for). At start-up it first runs `prisma migrate deploy` (only for a `mysql://` `DATABASE_URL`), then loads the app. If the migration fails, every page answers 503 "Application failed to initialize" and the runtime log shows Prisma's error.
 6. Check the health address. It should show `"ok": true` and `"database": "ok"`:
 
    ```
@@ -143,7 +137,8 @@ Replace `YOUR_CRON_SECRET` with the server's `CRON_SECRET`. The address answers 
 
 ## Troubleshooting on Hostinger
 
-- **The app keeps restarting, or the build stops with `P1001: Can't reach database server`**: check `DATABASE_URL` (host, user, password, database `repro_premium`). At start-up Shopify's session library checks the `Session` table and stops the app if MySQL can't be reached (it logs `MissingSessionTableError`). `/health` shows `"database": "error"` until it works.
+- **Pages show 503 "Application failed to initialize"**: open the runtime log. `P1000` = MySQL refused the user/password (check `DATABASE_URL` against hPanel → Databases, or set the password again there); `P1001` = wrong host. The host is shown on the database page (e.g. `srv1763.hstgr.io`).
+- **The app keeps restarting**: check `DATABASE_URL` (host, user, password, database `repro_premium`). At start-up Shopify's session library checks the `Session` table and stops the app if MySQL can't be reached (it logs `MissingSessionTableError`). `/health` shows `"database": "error"` until it works.
 - **The build log says npm skipped install scripts** (`npm warn install-scripts … prisma … esbuild`): newer npm versions do this. It was harmless in testing: `prisma generate` downloads its engine itself. If the build fails at `prisma generate`, that is the place to look.
 - **`/health` answers 503 "Application is starting"**: normal for a second or two after a deploy or restart.
 

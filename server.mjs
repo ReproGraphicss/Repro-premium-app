@@ -4,6 +4,7 @@
 // MERN comparison: this is the Express "server.js"; every request is handed to the
 // React Router app that `npm run build` made in ./build.
 // Local development does NOT use this file (`shopify app dev` runs its own server).
+import { execFile } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { PassThrough } from "node:stream";
@@ -66,9 +67,35 @@ function onListen() {
   initializeApplication();
 }
 
+// Database migrations run HERE, at start-up, not in the build: Hostinger's build machine is
+// not allowed to log in to the MySQL database (P1000 in the build, 30 Nov 2026), but the
+// running app is. `migrate deploy` only applies migration files that have not run yet
+// (never `db push`). Only for MySQL, so local runs with SQLite skip it.
+// While it runs, every request gets 503 "Application is starting".
+function runMigrations() {
+  if (!String(process.env.DATABASE_URL || "").startsWith("mysql://")) return Promise.resolve();
+  console.log("[premium-server] Applying database migrations (prisma migrate deploy)…");
+  const prismaCli = path.resolve("node_modules/prisma/build/index.js");
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [prismaCli, "migrate", "deploy", "--schema", "prisma/production/schema.prisma"],
+      { timeout: 120_000, env: process.env },
+      (error, stdout, stderr) => {
+        // Prisma's own output never contains the database password
+        if (stdout) console.log(stdout.trim());
+        if (stderr) console.error(stderr.trim());
+        if (error) reject(new Error(`Database migration failed (see the lines above): ${error.message.split("\n")[0]}`));
+        else resolve();
+      },
+    );
+  });
+}
+
 // Load the built app AFTER the port is open, so Hostinger sees the server start quickly.
 async function initializeApplication() {
   try {
+    await runMigrations();
     const buildUrl = pathToFileURL(path.resolve("build/server/index.js")).href;
     const build = await import(buildUrl);
     reactRouterHandler = createRequestHandler({ build, mode: process.env.NODE_ENV || "production" });

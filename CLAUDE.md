@@ -67,7 +67,12 @@ placing orders with Premium.
   Markets/Taxes when testing checkout.
 - Run the app: `shopify app dev` (keep it running in terminal 1; press P to open).
   Stop it (Ctrl+C) before Prisma migrations on Windows.
-- GitHub: private repo `Farhannn1212/repro-premium-app`, branch `main`.
+- GitHub: private repo `Farhannn1212/repro-premium-app`, branch `main` (remote `origin`,
+  Farhan's own record). Since 30 Nov 2026 also Repro's copy
+  `ReproGraphicss/Repro-premium-app` (remote `repro`): the Hostinger plan is linked to Repro's
+  GitHub account (shared with Trends, never relink it), so Hostinger deploys from `repro`.
+  Every change: commit once, then `git push origin main` and `git push repro main`
+  (the second one deploys). All commits are authored by Farhan Shaikh.
 
 ## Stack
 
@@ -211,8 +216,8 @@ Next:
    and its OWN MySQL database `repro_premium` — never reuse Trends' sub-domain or database.
    Hostinger limits: 120 s per request, no background workers (cron only), Node processes
    share the plan's process limit with Trends. Plan H1–H7:
-   H1 Prisma → MySQL (`@db.LongText` for `rawJson`, `@db.Text` for errors/messages, new
-   MySQL migration baseline); H2 Hostinger Node.js app from GitHub `main` (build
+   H1 Prisma → MySQL — **DONE as P1 (30 Nov 2026, commit 53df5b5)**: a separate
+   `prisma/production/schema.prisma` (MySQL) like Trends, local stays SQLite; H2 Hostinger Node.js app from GitHub `main` (build
    `npm run build`, start `npm run setup && npm run start` = `prisma migrate deploy`, never
    `db push`); H3 env vars in hPanel: SHOPIFY_API_KEY, SHOPIFY_API_SECRET, SHOPIFY_APP_URL,
    SCOPES, DATABASE_URL, ENCRYPTION_KEY, CRON_SECRET, NODE_ENV (Premium token saved in
@@ -277,6 +282,19 @@ Next:
      (1.5 s). Not testable locally (no MySQL/Docker): `migrate deploy` on a real MySQL — first
      run is H2. README has a Troubleshooting section for these.
    - **P1–P5 complete. Next: H2 on Hostinger (Farhan in hPanel, Claude guides).**
+   - **H2 in progress (30 Nov 2026):** Hostinger Node.js web app on Cloud Enterprise plan,
+     domain `premium.reprographics.co.nz`, Git = `ReproGraphicss/Repro-premium-app` `main`
+     (Hostinger GitHub app on ReproGraphicss limited to that one repo), Node 22, build
+     `npm run build:hostinger`, output `build`, entry file `server.mjs` (Hostinger runs the
+     entry file directly, not `start:hostinger`). 8 env vars set (dev app keys for now).
+     MySQL `u234654164_repro_premium` (user same), host `srv1763.hstgr.io`, created inside
+     this website (Databases → Hostinger MySQL → Create; never "Assign from plan").
+     Builds: 1st P1012 (no DATABASE_URL), 2nd P1001 (literal HOST), 3rd+ P1000 even after
+     resetting the DB password → Hostinger's BUILD machine may not log in to MySQL. Fix:
+     `build:hostinger` no longer migrates; `server.mjs` runs `prisma migrate deploy`
+     (production schema, only for `mysql://` URLs) before loading the app; on failure → 503
+     "Application failed to initialize" + Prisma error in the runtime log. Rehearsed
+     locally (SQLite skips it; unreachable MySQL → 503, server stays up).
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
