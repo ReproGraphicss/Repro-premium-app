@@ -303,6 +303,13 @@ Next:
      `build/prisma-production`; server.mjs uses whichever schema path exists. Rehearsed in a
      folder with only those files: schema found, reaches the DB step. Hostinger's lsnode
      stops the app after 300 s idle and restarts it on the next request (normal).
+     Then P1000 at runtime with host `srv1763.hstgr.io` (public host = external connection,
+     DB allows none). **Fix: DATABASE_URL host = `localhost`.** Result (30 Nov 2026, 17:00 NZ):
+     migration `20261130000000_init` applied, next restart "No pending migrations";
+     `/health` → ok, database ok; cron GET 405, POST no/wrong secret 401; /app without
+     login refused; no x-powered-by. **H2 DONE.** Open: HTTPS (SSL certificate) not issued
+     yet — needed before H4 (Shopify requires https). Prisma's "update available" box is
+     hidden with PRISMA_HIDE_UPDATE_MESSAGE in server.mjs.
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In

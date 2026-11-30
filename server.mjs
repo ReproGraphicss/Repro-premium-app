@@ -102,7 +102,9 @@ function runMigrations() {
     execFile(
       process.execPath,
       [prismaCli, "migrate", "deploy", "--schema", schema],
-      { timeout: 120_000, env: process.env },
+      // PRISMA_HIDE_UPDATE_MESSAGE: Prisma's "update available" box was logged as an ERROR on
+      // Hostinger, which hides real problems. Upgrading Prisma is its own planned step.
+      { timeout: 120_000, env: { ...process.env, PRISMA_HIDE_UPDATE_MESSAGE: "true" } },
       (error, stdout, stderr) => {
         // Prisma's own output never contains the database password
         if (stdout) console.log(stdout.trim());

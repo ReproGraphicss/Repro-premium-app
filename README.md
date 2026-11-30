@@ -137,7 +137,7 @@ Replace `YOUR_CRON_SECRET` with the server's `CRON_SECRET`. The address answers 
 
 ## Troubleshooting on Hostinger
 
-- **Pages show 503 "Application failed to initialize"**: open the runtime log. `P1000` = MySQL refused the user/password (check `DATABASE_URL` against hPanel → Databases, or set the password again there); `P1001` = wrong host. The host is shown on the database page (e.g. `srv1763.hstgr.io`).
+- **Pages show 503 "Application failed to initialize"**: open the runtime log. `P1000` = MySQL refused the login. The host in `DATABASE_URL` must be **`localhost`**: the public host hPanel shows (e.g. `srv1763.hstgr.io`) counts as an external connection and is refused even with the right password. If it still fails, set the password again on the database page. `P1001` = wrong host.
 - **The app keeps restarting**: check `DATABASE_URL` (host, user, password, database `repro_premium`). At start-up Shopify's session library checks the `Session` table and stops the app if MySQL can't be reached (it logs `MissingSessionTableError`). `/health` shows `"database": "error"` until it works.
 - **The build log says npm skipped install scripts** (`npm warn install-scripts … prisma … esbuild`): newer npm versions do this. It was harmless in testing: `prisma generate` downloads its engine itself. If the build fails at `prisma generate`, that is the place to look.
 - **`/health` answers 503 "Application is starting"**: normal for a second or two after a deploy or restart.
