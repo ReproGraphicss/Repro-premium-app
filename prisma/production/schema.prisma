@@ -65,6 +65,7 @@ model PremiumStyle {
   rawJson          String?   @db.LongText // Premium's full style data (can be large)
   status           String    @default("PENDING") @db.VarChar(20) // PENDING, FETCHED, IMPORTED, FAILED, REMOVED
   lastError        String?   @db.Text
+  sheetTags        String?   @db.Text // extra sheet columns as tags, JSON list, like Trends
   shopifyProductId String?   @db.VarChar(255)
   importedAt       DateTime?
   createdAt        DateTime  @default(now())

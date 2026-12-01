@@ -40,5 +40,20 @@ export async function readStyleSheet(file) {
   const values = rows.slice(1).map((row) => clean(row[column]).toUpperCase()).filter(Boolean);
   const codes = [...new Set(values.filter((v) => STYLE_PATTERN.test(v)))];
   const skipped = [...new Set(values.filter((v) => !STYLE_PATTERN.test(v)))];
-  return { codes, skipped };
+
+  // 4. Every OTHER column becomes a tag "column: value", like the Trends app's sheet import
+  //    (e.g. a column "season" with "Winter" → tag "season: Winter"). Empty cells are ignored.
+  const tagsByCode = {};
+  for (const row of rows.slice(1)) {
+    const code = clean(row[column]).toUpperCase();
+    if (!STYLE_PATTERN.test(code)) continue;
+    const tags = (tagsByCode[code] ??= []);
+    headers.forEach((header, i) => {
+      if (i === column || !header) return;
+      const value = clean(row[i]);
+      const tag = `${header.replace(/_/g, " ")}: ${value}`.slice(0, 255);
+      if (value && !tags.includes(tag)) tags.push(tag);
+    });
+  }
+  return { codes, skipped, tagsByCode };
 }

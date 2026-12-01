@@ -14,7 +14,8 @@ import {
   stylePhoto,
 } from "../lib/admin-format";
 
-// Overview (Home): read-only dashboard, inspired by the Trends app's Overview.
+// Overview (Home): read-only dashboard in the Trends app's Overview layout (U5a, 1 Dec 2026).
+// Styles: app/styles/premium-admin.css (pa-… classes, copied from the Trends app).
 // LOADER = GET handler: everything comes from our own database, nothing is changed.
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
@@ -50,10 +51,11 @@ export const loader = async ({ request }) => {
     tokenSource = "error"; // saved token can't be read
   }
 
+  // The latest 12 runs: the bar chart (oldest → newest) and the "Latest runs" list
   const runs = await prisma.premiumSyncLog.findMany({
     where: { shop },
     orderBy: { startedAt: "desc" },
-    take: 6,
+    take: 12,
     select: {
       id: true,
       job: true,
@@ -117,17 +119,61 @@ export const loader = async ({ request }) => {
 const TOKEN_BADGE = {
   settings: { label: "Premium connected", tone: "success" },
   env: { label: "Premium connected (.env)", tone: "success" },
-  none: { label: "No Premium token", tone: "critical" },
+  none: { label: "Setup required: no Premium token", tone: "critical" },
   error: { label: "Token can't be read", tone: "critical" },
 };
+
+// Style status → colour class of the bars (Trends' pending / fetched / synced / failed + ours)
+const SEGMENTS = [
+  ["PENDING", "pending"],
+  ["FETCHED", "fetched"],
+  ["IMPORTED", "synced"],
+  ["FAILED", "failed"],
+  ["REMOVED", "removed"],
+];
+const SHORT_JOB = { sync: "Sync", fetch: "Fetch", import: "Import" };
 
 export default function Overview() {
   const d = useLoaderData();
   const token = TOKEN_BADGE[d.tokenSource];
   const imported = d.counts.IMPORTED ?? 0;
-  const syncedPct = d.total ? Math.round((imported / d.total) * 100) : 0;
+  const fetched = d.counts.FETCHED ?? 0;
+  const inShopifyPct = d.total ? Math.round((imported / d.total) * 100) : 0;
   const lastRun = d.runs.find((r) => r.job === "sync");
   const syncOk = d.lastSync?.lastSuccessAt && !d.lastSync?.lastError;
+
+  // Bar chart: handled = checked − failed (green), failed (red); oldest run on the left
+  const chartRuns = [...d.runs].reverse();
+  const maxActivity = Math.max(
+    1,
+    ...chartRuns.map((r) => Math.max(r.checked, r.failed)),
+  );
+
+  const metrics = [
+    {
+      label: "Premium styles",
+      value: d.total,
+      hint: "From all uploaded sheets",
+    },
+    {
+      label: "Ready to import",
+      value: fetched,
+      hint: `${d.counts.PENDING ?? 0} still to fetch`,
+      tone: "info",
+    },
+    {
+      label: "In Shopify",
+      value: imported,
+      hint: `${inShopifyPct}% of styles · ${d.skuCount.toLocaleString("en-NZ")} SKUs`,
+      tone: "success",
+    },
+    {
+      label: "Needs attention",
+      value: d.attention,
+      hint: "Failed, deleted or with a problem",
+      tone: d.attention ? "critical" : "",
+    },
+  ];
 
   return (
     <s-page heading="Overview" inlineSize="large">
@@ -135,271 +181,260 @@ export default function Overview() {
         Manage styles
       </s-button>
 
-      {/* Header card, like the Trends app's "Supplier-to-Shopify overview" */}
-      <s-section>
-        <s-stack
-          direction="inline"
-          justifyContent="space-between"
-          alignItems="start"
-          gap="base"
-        >
-          <s-stack gap="small-200">
-            <s-text color="subdued" type="strong">
-              PREMIUM APPAREL OPERATIONS
-            </s-text>
-            <s-heading fontSize="large-200">
-              Supplier-to-Shopify overview
-            </s-heading>
-            <s-paragraph color="subdued">
-              Upload style codes, fetch them from Premium, import them to
-              Shopify as drafts. Stock and prices then update every hour.
-            </s-paragraph>
-          </s-stack>
-          <s-stack gap="small-200" alignItems="end">
+      <div className="pa-shell pa-dashboard">
+        {/* Header, like Trends' "Supplier-to-Shopify overview" */}
+        <section className="pa-dashboard-hero">
+          <div>
+            <p className="pa-eyebrow">Premium Apparel operations</p>
+            <h2>Supplier-to-Shopify overview</h2>
+            <p>
+              Upload style codes, fetch them from Premium and import them to
+              Shopify as drafts. Stock and prices then update every hour by
+              themselves.
+            </p>
+          </div>
+          <div className="pa-dashboard-hero__actions">
             <s-badge tone={token.tone}>{token.label}</s-badge>
-            <s-badge>Markup {d.markup}%</s-badge>
-          </s-stack>
-        </s-stack>
+            <span>Markup · {d.markup}%</span>
+          </div>
+        </section>
+
         {d.tokenSource === "none" || d.tokenSource === "error" ? (
           <s-banner tone="critical">
             Fetch, Import and Sync are blocked until a Premium token is saved in{" "}
             <s-link href="/app/settings">Settings</s-link>.
           </s-banner>
         ) : null}
-      </s-section>
 
-      {/* Four number cards */}
-      <s-grid
-        gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))"
-        gap="base"
-      >
-        {[
-          {
-            label: "Premium styles",
-            value: d.total,
-            caption: "From all uploaded sheets",
-          },
-          {
-            label: "Ready to import",
-            value: d.counts.FETCHED ?? 0,
-            caption: `${d.counts.PENDING ?? 0} still to fetch`,
-          },
-          {
-            label: "In Shopify",
-            value: imported,
-            caption: `${d.skuCount.toLocaleString("en-NZ")} SKUs kept up to date`,
-          },
-          {
-            label: "Needs attention",
-            value: d.attention,
-            caption: "Failed, deleted or with a problem",
-            tone: d.attention ? "critical" : "success",
-          },
-        ].map((card) => (
-          <s-box
-            key={card.label}
-            padding="base"
-            background="base"
-            border="base"
-            borderRadius="base"
-          >
-            <s-stack gap="small-200">
-              <s-stack
-                direction="inline"
-                justifyContent="space-between"
-                alignItems="center"
+        {/* Four number tiles */}
+        <section className="pa-metrics">
+          {metrics.map((m) => (
+            <div className="pa-metric" key={m.label}>
+              <div className="pa-metric__top">
+                <span>{m.label}</span>
+                <span
+                  className={`pa-metric__dot${m.tone ? ` pa-metric__dot--${m.tone}` : ""}`}
+                />
+              </div>
+              <strong>{Number(m.value).toLocaleString("en-NZ")}</strong>
+              <small className="pa-dashboard-metric__hint">{m.hint}</small>
+            </div>
+          ))}
+        </section>
+
+        <section className="pa-dashboard-grid">
+          {/* Style status: ring + coloured bars */}
+          <div className="pa-card">
+            <div className="pa-card__header">
+              <div>
+                <h3>Style status</h3>
+                <p>Where every uploaded style is right now</p>
+              </div>
+              <s-badge tone={d.attention ? "warning" : "success"}>
+                {d.attention ? `${d.attention} need attention` : "Healthy"}
+              </s-badge>
+            </div>
+            <div className="pa-card__body pa-health-layout">
+              <div
+                className="pa-ring"
+                style={{ "--dashboard-progress": `${inShopifyPct * 3.6}deg` }}
               >
-                <s-text color="subdued">{card.label}</s-text>
-                {card.tone ? (
-                  <s-badge tone={card.tone}>
-                    {card.tone === "critical" ? "Check" : "OK"}
-                  </s-badge>
-                ) : null}
-              </s-stack>
-              <s-heading fontSize="large-300">
-                {card.value.toLocaleString("en-NZ")}
-              </s-heading>
-              <s-text color="subdued">{card.caption}</s-text>
-            </s-stack>
-          </s-box>
-        ))}
-      </s-grid>
+                <div>
+                  <strong>{inShopifyPct}%</strong>
+                  <span>in Shopify</span>
+                </div>
+              </div>
+              <div className="pa-status-chart">
+                {SEGMENTS.map(([status, colour]) => {
+                  const value = d.counts[status] ?? 0;
+                  return (
+                    <div className="pa-chart-row" key={status}>
+                      <div>
+                        <span
+                          className={`pa-chart-dot pa-chart-dot--${colour}`}
+                        />
+                        {STATUS_BADGE[status].label}
+                        <strong>{value}</strong>
+                      </div>
+                      <div className="pa-chart-track">
+                        <span
+                          className={`pa-chart-fill pa-chart-fill--${colour}`}
+                          style={{
+                            width: `${d.total ? (value / d.total) * 100 : 0}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
-      <s-grid
-        gridTemplateColumns="repeat(auto-fit, minmax(320px, 1fr))"
-        gap="base"
-        paddingBlockStart="base"
-      >
-        {/* Status breakdown */}
-        <s-section>
-          <s-stack
-            direction="inline"
-            justifyContent="space-between"
-            alignItems="center"
-            gap="base"
-          >
-            <s-heading>Style status</s-heading>
-            <s-badge tone={syncedPct === 100 ? "success" : "info"}>
-              {syncedPct}% in Shopify
-            </s-badge>
-          </s-stack>
-          <s-stack gap="base">
-            {Object.entries(STATUS_BADGE).map(([status, badge]) => {
-              const n = d.counts[status] ?? 0;
-              return (
-                <s-stack key={status} gap="small-300">
-                  <s-stack direction="inline" justifyContent="space-between">
-                    <s-text>{badge.label}</s-text>
-                    <s-text type="strong">{n}</s-text>
-                  </s-stack>
-                  <s-progress
-                    value={n}
-                    max={Math.max(d.total, 1)}
-                    tone={badge.tone === "critical" ? "critical" : undefined}
-                    accessibilityLabel={`${badge.label}: ${n}`}
-                  />
-                </s-stack>
-              );
-            })}
-          </s-stack>
-        </s-section>
-
-        {/* Sync health + latest runs */}
-        <s-section>
-          <s-stack
-            direction="inline"
-            justifyContent="space-between"
-            alignItems="center"
-            gap="base"
-          >
-            <s-heading>Stock & price sync</s-heading>
-            <s-button href="/app/activity">View activity</s-button>
-          </s-stack>
-          <s-stack direction="inline" gap="small-200">
-            <s-badge
-              tone={syncOk ? "success" : lastRun ? "critical" : "neutral"}
-            >
-              {syncOk ? "Healthy" : lastRun ? "Check" : "Not run yet"}
-            </s-badge>
-          </s-stack>
-          <s-paragraph>
-            Runs every hour. Last successful sync:{" "}
-            <s-text type="strong">
-              {d.lastSync?.lastSuccessAt
-                ? timeAgo(d.lastSync.lastSuccessAt, d.now)
-                : "never"}
-            </s-text>
-            {d.lastSync?.lastSuccessAt
-              ? ` (${nzDateTime(d.lastSync.lastSuccessAt)})`
-              : ""}
-            .
-          </s-paragraph>
-          {d.lastSync?.lastError ? (
-            <s-banner tone="critical">
-              Last error: {d.lastSync.lastError}
-            </s-banner>
-          ) : null}
-          <s-stack gap="small">
-            {d.runs.length === 0 ? (
-              <s-text color="subdued">No runs yet.</s-text>
+          {/* Activity: bars of the latest 12 runs */}
+          <div className="pa-card">
+            <div className="pa-card__header">
+              <div>
+                <h3>Stock &amp; price sync</h3>
+                <p className="pa-card__meta">
+                  Hourly ·{" "}
+                  <s-badge
+                    tone={syncOk ? "success" : lastRun ? "critical" : "neutral"}
+                  >
+                    {syncOk ? "Healthy" : lastRun ? "Check" : "Not run yet"}
+                  </s-badge>{" "}
+                  last success{" "}
+                  <strong>
+                    {d.lastSync?.lastSuccessAt
+                      ? timeAgo(d.lastSync.lastSuccessAt, d.now)
+                      : "never"}
+                  </strong>
+                </p>
+              </div>
+              <s-button href="/app/activity">View activity</s-button>
+            </div>
+            {d.lastSync?.lastError ? (
+              <s-banner tone="critical">
+                Last error: {d.lastSync.lastError}
+              </s-banner>
             ) : null}
-            {d.runs.map((r) => {
-              const state = runState(r, d.now);
-              return (
-                <s-box
-                  key={r.id}
-                  paddingBlock="small-200"
-                  borderStyle="none none solid none"
-                  borderWidth="base"
-                  borderColor="base"
-                >
-                  <s-stack
-                    direction="inline"
-                    justifyContent="space-between"
-                    alignItems="center"
-                    gap="base"
-                  >
-                    <s-stack gap="small-300">
-                      <s-text type="strong">
-                        {JOB_LABELS[r.job] ?? r.job}
-                      </s-text>
-                      <s-text color="subdued">
-                        {nzDateTime(r.startedAt)} · {r.checked} checked ·{" "}
-                        {r.updated} updated · {r.failed} failed
-                      </s-text>
-                    </s-stack>
-                    <s-badge tone={state.tone}>{state.label}</s-badge>
-                  </s-stack>
-                </s-box>
-              );
-            })}
-          </s-stack>
-        </s-section>
-      </s-grid>
+            {chartRuns.length ? (
+              <div className="pa-activity-chart">
+                <div className="pa-activity-chart__plot">
+                  {chartRuns.map((run) => {
+                    const handled = Math.max(0, run.checked - run.failed);
+                    return (
+                      <div
+                        className="pa-activity-bar"
+                        key={run.id}
+                        title={`${JOB_LABELS[run.job] ?? run.job} · ${nzDateTime(run.startedAt)}: ${run.checked} checked, ${run.updated} updated, ${run.failed} failed`}
+                      >
+                        <div>
+                          <span
+                            className="is-failed"
+                            style={{
+                              height: `${(run.failed / maxActivity) * 100}%`,
+                            }}
+                          />
+                          <span
+                            className="is-success"
+                            style={{
+                              height: `${(handled / maxActivity) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <small>{SHORT_JOB[run.job] ?? "Run"}</small>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="pa-activity-legend">
+                  <span>
+                    <i className="is-success" />
+                    Handled
+                  </span>
+                  <span>
+                    <i className="is-failed" />
+                    Failed
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="pa-dashboard-empty">
+                <span>◇</span>
+                <p>Runs appear here after the first Fetch, Import or sync.</p>
+              </div>
+            )}
+          </div>
+        </section>
 
-      {/* Recently updated styles */}
-      <s-section>
-        <s-stack
-          direction="inline"
-          justifyContent="space-between"
-          alignItems="center"
-          gap="base"
-        >
-          <s-heading>Recently updated styles</s-heading>
-          <s-button href="/app/upload">View all</s-button>
-        </s-stack>
-        {d.recent.length === 0 ? (
-          <s-paragraph color="subdued">
-            Nothing yet. Start on{" "}
-            <s-link href="/app/upload">Premium styles</s-link> by uploading a
-            sheet of style codes.
-          </s-paragraph>
-        ) : (
-          <s-stack gap="small">
-            {d.recent.map((r) => {
-              const badge = STATUS_BADGE[r.status] ?? {
-                label: r.status,
-                tone: "neutral",
-              };
-              return (
-                <s-box
-                  key={r.style}
-                  paddingBlock="small-200"
-                  borderStyle="none none solid none"
-                  borderWidth="base"
-                  borderColor="base"
-                >
-                  <s-stack
-                    direction="inline"
-                    justifyContent="space-between"
-                    alignItems="center"
-                    gap="base"
-                  >
-                    <s-stack direction="inline" alignItems="center" gap="base">
-                      <s-thumbnail
-                        src={r.photo ?? undefined}
-                        alt={r.title ?? r.style}
-                        size="small"
-                      />
-                      <s-stack gap="small-300">
-                        <s-text type="strong">{r.title ?? r.style}</s-text>
-                        <s-text color="subdued">
+        <section className="pa-dashboard-grid pa-dashboard-grid--bottom">
+          {/* Recently updated styles */}
+          <div className="pa-card">
+            <div className="pa-card__header">
+              <div>
+                <h3>Recently updated styles</h3>
+                <p>Latest changes across all uploaded sheets</p>
+              </div>
+              <s-button href="/app/upload">View all</s-button>
+            </div>
+            {d.recent.length ? (
+              <div className="pa-dashboard-list">
+                {d.recent.map((r) => {
+                  const badge = STATUS_BADGE[r.status] ?? {
+                    label: r.status,
+                    tone: "neutral",
+                  };
+                  return (
+                    <div className="pa-dashboard-product" key={r.style}>
+                      <div className="pa-thumb">
+                        {r.photo ? (
+                          <img src={r.photo} alt="" />
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </div>
+                      <div>
+                        <strong>{r.title ?? r.style}</strong>
+                        <span>
                           {r.style} · {r.variants} variants ·{" "}
                           {nzDateTime(r.updatedAt)}
-                        </s-text>
-                        {r.problem ? (
-                          <s-text tone="critical">{r.problem}</s-text>
-                        ) : null}
-                      </s-stack>
-                    </s-stack>
-                    <s-badge tone={badge.tone}>{badge.label}</s-badge>
-                  </s-stack>
-                </s-box>
-              );
-            })}
-          </s-stack>
-        )}
-      </s-section>
+                        </span>
+                      </div>
+                      <s-badge tone={badge.tone}>{badge.label}</s-badge>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="pa-dashboard-empty">
+                <span>◇</span>
+                <p>Upload a sheet of Premium style codes to begin.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Latest runs */}
+          <div className="pa-card">
+            <div className="pa-card__header">
+              <div>
+                <h3>Latest runs</h3>
+                <p>Sync, fetch and import</p>
+              </div>
+              <s-button href="/app/activity">View all</s-button>
+            </div>
+            {d.runs.length ? (
+              <div className="pa-dashboard-list">
+                {d.runs.slice(0, 6).map((r) => {
+                  const state = runState(r, d.now);
+                  return (
+                    <div className="pa-run-row" key={r.id}>
+                      <div>
+                        <strong>{JOB_LABELS[r.job] ?? r.job}</strong>
+                        <span>
+                          {nzDateTime(r.startedAt)} ·{" "}
+                          {r.checked.toLocaleString("en-NZ")} checked
+                        </span>
+                      </div>
+                      <div>
+                        <s-badge tone={state.tone}>{state.label}</s-badge>
+                        <small>
+                          {r.updated} updated · {r.failed} failed
+                        </small>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="pa-dashboard-empty">
+                <span>◇</span>
+                <p>No runs yet.</p>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
     </s-page>
   );
 }

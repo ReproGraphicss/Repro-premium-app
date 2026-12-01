@@ -61,7 +61,7 @@ test("top line (paper_quality) = weight, fabric — like '180gsm, 100% combed co
 
 test("specifications follow the AS Colour pattern: sizes · fit and material · features", () => {
   assert.deepEqual(specificationFields(raw), [
-    { key: "size", value: "LS, LM, L2XL · Shaped Fit" },
+    { key: "size", value: "S, M, 2XL · Shaped Fit" },
     {
       key: "paper_stock",
       value:

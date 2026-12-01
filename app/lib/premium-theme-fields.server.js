@@ -302,7 +302,12 @@ export async function fillThemeFields(admin, { productId, raw, status }) {
         shortDescription: metafield(namespace: "custom", key: "short_description") { value }
         paperQuality: metafield(namespace: "custom", key: "paper_quality") { value }
         variants(first: 250) {
-          nodes { id sku variantImages: metafield(namespace: "custom", key: "variant_images") { value } }
+          nodes {
+            id
+            sku
+            premiumSku: metafield(namespace: "premium", key: "sku") { value }
+            variantImages: metafield(namespace: "custom", key: "variant_images") { value }
+          }
         }
       }
     }`,
@@ -370,7 +375,9 @@ export async function fillThemeFields(admin, { productId, raw, status }) {
 
   // 4. Variant photos: each colour's photos on the FIRST size of that colour (like live),
   //    only where that variant has none yet. Photos are Files, never product gallery media.
-  const variantBySku = new Map(product.variants.nodes.map((v) => [v.sku, v]));
+  // Since F1 every variant's SKU is the style code; Premium's SKU is in the hidden premium.sku
+  // field (older products still have Premium's SKU as their SKU, hence the fallback).
+  const variantBySku = new Map(product.variants.nodes.map((v) => [v.premiumSku?.value || v.sku, v]));
   const todo = colourPhotos(raw).filter((c) => {
     const v = variantBySku.get(c.firstSku);
     return v && !v.variantImages?.value;

@@ -13,7 +13,8 @@
 // POS Pro or extra subscriptions on the live store). It only has read_locations.
 import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
-import { buildProductSetInput, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
+import { buildProductSetInput, productTitle, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
+import { PREMIUM_SKU_FIELD, productHandle } from "./premium-naming.js";
 import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
 import { pickTrendsChannels } from "./premium-channels.js";
 import { requirePremiumToken } from "./premium.server.js";
@@ -146,6 +147,8 @@ export async function ensureStyleMetafieldDefinition(admin) {
 // ---------- reading from Shopify ----------
 
 // Returns { id, variants: [{ id, sku, inventoryItemId, available }] } or null if not in Shopify.
+// `sku` here is PREMIUM's SKU: from the hidden premium.sku field, or (products imported before
+// F1, 1 Dec 2026) from the variant's SKU, which then still held Premium's SKU.
 async function findProductByStyle(admin, style, locationId) {
   const data = await gql(
     admin,
@@ -159,6 +162,7 @@ async function findProductByStyle(admin, style, locationId) {
           nodes {
             id
             sku
+            premiumSku: metafield(namespace: "premium", key: "sku") { value }
             inventoryItem {
               id
               inventoryLevel(locationId: $locationId) {
@@ -185,7 +189,7 @@ async function findProductByStyle(admin, style, locationId) {
     templateSuffix: product.templateSuffix || null,
     variants: product.variants.nodes.map((v) => ({
       id: v.id,
-      sku: v.sku,
+      sku: v.premiumSku?.value || v.sku,
       inventoryItemId: v.inventoryItem?.id,
       // null = not stocked at the stock location yet
       available: v.inventoryItem?.inventoryLevel ? (v.inventoryItem.inventoryLevel.quantities[0]?.quantity ?? 0) : null,
@@ -203,7 +207,7 @@ async function productSet(admin, input, productId) {
       productSet(input: $input, identifier: $identifier, synchronous: true) {
         product {
           id
-          variants(first: 250) { nodes { id sku inventoryItem { id } } }
+          variants(first: 250) { nodes { id sku selectedOptions { name value } inventoryItem { id } } }
         }
         userErrors { field message code }
       }
@@ -304,7 +308,8 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
   // productSet deletes any variant missing from the list we send. If Shopify has variants
-  // we don't manage (added by hand, or SKU changed), stop instead of deleting them.
+  // we don't manage (added by hand), stop instead of deleting them.
+  // (existing.variants[].sku is Premium's SKU: see findProductByStyle)
   if (existing) {
     const ours = new Set(variants.map((v) => v.sku));
     const unknown = existing.variants.filter((v) => !v.sku || !ours.has(v.sku));
@@ -312,14 +317,24 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
       const list = unknown.slice(0, 5).map((v) => v.sku || "(no SKU)").join(", ");
       throw new Error(
         `Shopify has ${unknown.length} variant(s) this app doesn't manage (${list}${unknown.length > 5 ? ", …" : ""}). ` +
-          "Not updated, so nothing gets deleted. Remove them or give them the Premium SKU in Shopify, then import again.",
+          "Not updated, so nothing gets deleted. Remove those variants in Shopify, then import again.",
       );
     }
   }
 
+  // Extra sheet columns become tags, like Trends ("season: Winter")
+  let sheetTags = [];
+  try {
+    sheetTags = styleRow.sheetTags ? JSON.parse(styleRow.sheetTags) : [];
+  } catch {
+    sheetTags = [];
+  }
+
   // Trust Shopify, not our saved IDs: if staff deleted the product, we create it again.
   const variantIdsBySku = new Map((existing?.variants ?? []).filter((v) => v.sku).map((v) => [v.sku, v.id]));
-  const { input, isCreate } = buildProductSetInput({
+  const raw = styleRow.rawJson ? JSON.parse(styleRow.rawJson) : {};
+  const handle = await availableHandle(admin, productHandle(productTitle(styleRow, raw), styleRow.style), existing?.id);
+  const { input, isCreate, premiumSkuByOptions } = buildProductSetInput({
     style: { ...styleRow, shopifyProductId: existing?.id ?? null },
     variants: variants.map((v) => ({ ...v, shopifyVariantId: null })),
     pricing,
@@ -327,25 +342,40 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
     variantIdsBySku,
     productId: existing?.id ?? null,
     templateSuffix,
+    sheetTags,
+    handle,
   });
   // A product imported before a template was chosen gets it once; a template staff picked stays.
   if (!isCreate && templateSuffix && !existing.templateSuffix) input.templateSuffix = templateSuffix;
 
   const product = await productSet(admin, input, existing?.id ?? null);
 
+  // Every variant's SKU is the style code, so tell them apart by Colour + Size, then store
+  // Premium's SKU in the hidden premium.sku field (the hourly sync and the next import use it).
+  const premiumSkuOf = (v) => {
+    const option = (name) => v.selectedOptions?.find((o) => o.name === name)?.value ?? "";
+    return premiumSkuByOptions.get(`${option("Colour")}|${option("Size")}`) ?? null;
+  };
+  const shopifyBySku = new Map();
+  for (const v of product.variants.nodes) {
+    const sku = premiumSkuOf(v);
+    if (sku) shopifyBySku.set(sku, v);
+  }
+  await setPremiumSkus(admin, [...shopifyBySku].map(([sku, v]) => ({ variantId: v.id, sku })));
+
   // On update, bring stock in line with Premium (create already set it in productSet).
   if (!isCreate) {
-    const stockBySku = new Map(variants.map((v) => [v.sku, v.removed ? 0 : Math.max(0, v.stock || 0)]));
     const levelBySku = new Map(existing.variants.map((v) => [v.sku, v.available]));
     const toSet = [];
-    for (const v of product.variants.nodes) {
-      if (!stockBySku.has(v.sku) || !v.inventoryItem?.id) continue;
-      const quantity = stockBySku.get(v.sku);
+    for (const v of variants) {
+      const shopifyVariant = shopifyBySku.get(v.sku);
+      if (!shopifyVariant?.inventoryItem?.id) continue;
+      const quantity = v.removed ? 0 : Math.max(0, v.stock || 0);
       const current = levelBySku.has(v.sku) ? levelBySku.get(v.sku) : null;
       if (current === null) {
-        await activateStock(admin, locationId, v.inventoryItem.id, quantity); // new variant or not stocked there yet
+        await activateStock(admin, locationId, shopifyVariant.inventoryItem.id, quantity); // new variant or not stocked there yet
       } else if (current !== quantity) {
-        toSet.push({ inventoryItemId: v.inventoryItem.id, quantity });
+        toSet.push({ inventoryItemId: shopifyVariant.inventoryItem.id, quantity });
       }
     }
     if (toSet.length) await setStock(admin, locationId, toSet);
@@ -356,7 +386,6 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
   const notes = [];
   if (themeFields?.ready) {
     try {
-      const raw = styleRow.rawJson ? JSON.parse(styleRow.rawJson) : {};
       await fillThemeFields(admin, { productId: product.id, raw: { ...raw, style: styleRow.style }, status: themeFields });
     } catch (error) {
       notes.push(`theme fields failed: ${error.message}`);
@@ -375,23 +404,60 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
   const themeNote = notes.length ? `Imported, but ${notes.join("; ")}`.slice(0, 1000) : null;
 
   // Save Shopify IDs so the hourly jobs can update stock/prices later.
-  const bySku = new Map(product.variants.nodes.map((v) => [v.sku, v]));
   await prisma.$transaction([
     prisma.premiumStyle.update({
       where: { shop_style: { shop, style: styleRow.style } },
       data: { status: "IMPORTED", shopifyProductId: product.id, importedAt: new Date(), lastError: themeNote },
     }),
     ...variants
-      .filter((v) => bySku.has(v.sku))
+      .filter((v) => shopifyBySku.has(v.sku))
       .map((v) =>
         prisma.premiumVariant.update({
           where: { shop_sku: { shop, sku: v.sku } },
-          data: { shopifyVariantId: bySku.get(v.sku).id, inventoryItemId: bySku.get(v.sku).inventoryItem?.id ?? null },
+          data: {
+            shopifyVariantId: shopifyBySku.get(v.sku).id,
+            inventoryItemId: shopifyBySku.get(v.sku).inventoryItem?.id ?? null,
+          },
         }),
       ),
   ]);
 
   return isCreate ? "created" : "updated";
+}
+
+// Web address like Trends ("title-stylecode"). If another product already uses it, add "-2", "-3"…
+async function availableHandle(admin, wanted, ownProductId) {
+  for (let n = 1; n <= 20; n++) {
+    const handle = n === 1 ? wanted : `${wanted}-${n}`;
+    const data = await gql(
+      admin,
+      `#graphql
+      query PremiumHandleFree($identifier: ProductIdentifierInput!) {
+        productByIdentifier(identifier: $identifier) { id }
+      }`,
+      { identifier: { handle } },
+    );
+    const owner = data.productByIdentifier?.id;
+    if (!owner || owner === ownProductId) return handle;
+  }
+  throw new Error(`No free web address found for ${wanted}`);
+}
+
+// Hidden, admin-only premium.sku field on each variant (25 per call, Shopify's limit).
+// Set with metafieldsSet, never with productSet, so the variant's other fields stay.
+async function setPremiumSkus(admin, items) {
+  for (let i = 0; i < items.length; i += 25) {
+    const batch = items.slice(i, i + 25);
+    const data = await gql(
+      admin,
+      `#graphql
+      mutation PremiumSetSkus($metafields: [MetafieldsSetInput!]!) {
+        metafieldsSet(metafields: $metafields) { userErrors { field message } }
+      }`,
+      { metafields: batch.map((it) => ({ ownerId: it.variantId, ...PREMIUM_SKU_FIELD, value: it.sku })) },
+    );
+    throwUserErrors("Could not save the Premium SKUs", data.metafieldsSet.userErrors);
+  }
 }
 
 // Imports every FETCHED or IMPORTED style for this shop (or only the given style codes).

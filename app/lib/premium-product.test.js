@@ -37,15 +37,21 @@ const rows = [
 ];
 const LOCATION = "gid://shopify/Location/1";
 
-test("first import: draft, tagged, metafield, options, exact SKUs, 40% price", () => {
-  const { input, isCreate } = buildProductSetInput({ style, variants: rows, locationId: LOCATION });
+test("first import (like Trends): active, vendor, tags, handle, style code as SKU, 40% price", () => {
+  const { input, isCreate, premiumSkuByOptions } = buildProductSetInput({ style, variants: rows, locationId: LOCATION });
   assert.equal(isCreate, true);
-  assert.equal(input.status, "DRAFT");
-  assert.deepEqual(input.tags, [PREMIUM_TAG]);
+  assert.equal(input.status, "ACTIVE");
+  assert.equal(input.vendor, "Premium Apparel");
+  assert.equal(input.handle, "test-tee-test1");
+  assert.deepEqual(input.tags, [PREMIUM_TAG, "TEST1", "T-Shirts"]);
   assert.deepEqual(input.metafields, [{ namespace: "premium", key: "style", type: "id", value: "TEST1" }]);
   assert.deepEqual(input.productOptions.map((o) => o.name), ["Colour", "Size"]);
   assert.deepEqual(input.productOptions[0].values.map((v) => v.name), ["Black", "White"]); // Premium order
-  assert.deepEqual(input.variants.map((v) => v.sku), ["ATEST1BL-S", "ATEST1BL-M", "ATEST1WH-S"]);
+  // Every variant's SKU = the style code (like AS Colour); Premium's SKU is matched by options
+  assert.ok(input.variants.every((v) => v.sku === "TEST1" && v.inventoryItem.sku === "TEST1"));
+  assert.equal(premiumSkuByOptions.get("Black|S"), "ATEST1BL-S");
+  assert.equal(premiumSkuByOptions.get("White|S"), "ATEST1WH-S");
+  assert.ok(input.variants.every((v) => v.metafields === undefined)); // set separately, never via productSet
   assert.ok(input.variants.every((v) => v.price === "14.00"));
   assert.equal(input.variants[0].inventoryItem.cost, "10.00");
   assert.deepEqual(input.variants[0].inventoryQuantities, [{ locationId: LOCATION, name: "available", quantity: 7 }]);
@@ -62,28 +68,53 @@ test("cost never ends up in a metafield", () => {
   assert.ok(!JSON.stringify(input.metafields).includes("10.00"));
 });
 
-test("second import: keeps variant IDs, never resets staff fields", () => {
+test("second import (like Trends): keeps variant IDs, re-sends details, never photos/metafields", () => {
   const withIds = rows.map((r, i) => ({ ...r, shopifyVariantId: `gid://shopify/ProductVariant/${i + 1}` }));
   const { input, isCreate } = buildProductSetInput({
     style: { ...style, shopifyProductId: "gid://shopify/Product/99" },
     variants: withIds,
     locationId: LOCATION,
+    sheetTags: ["season: Winter"],
   });
   assert.equal(isCreate, false);
   assert.ok(input.variants.every((v) => v.id?.startsWith("gid://shopify/ProductVariant/")));
-  for (const field of ["title", "descriptionHtml", "status", "tags", "metafields", "files", "vendor"]) {
+  // Re-sent on every import, like Trends
+  assert.equal(input.title, "Test Tee");
+  assert.equal(input.status, "ACTIVE");
+  assert.equal(input.vendor, "Premium Apparel");
+  assert.deepEqual(input.tags, [PREMIUM_TAG, "TEST1", "T-Shirts", "season: Winter"]);
+  // First import only
+  for (const field of ["metafields", "files", "templateSuffix"]) {
     assert.equal(input[field], undefined, `${field} must not be sent on update`);
   }
   assert.ok(input.variants.every((v) => v.inventoryQuantities === undefined && v.file === undefined));
 });
 
+test("women's sizes shown like Premium's website, Premium SKU still matched", () => {
+  const ladiesRaw = {
+    ...raw,
+    colours: [{ name: "BL", description: "Black", sizes: [{ size: "LS", sku: "L-BL-LS" }, { size: "L2XL", sku: "L-BL-L2XL" }] }],
+  };
+  const { input, premiumSkuByOptions } = buildProductSetInput({
+    style: { ...style, rawJson: JSON.stringify(ladiesRaw) },
+    variants: [
+      { sku: "L-BL-LS", colour: "Black", size: "LS", cost: "5", stock: 1 },
+      { sku: "L-BL-L2XL", colour: "Black", size: "L2XL", cost: "5", stock: 1 },
+    ],
+  });
+  assert.deepEqual(input.productOptions[1].values.map((v) => v.name), ["S", "2XL"]);
+  assert.equal(premiumSkuByOptions.get("Black|2XL"), "L-BL-L2XL");
+});
+
 test("discontinued SKUs are still sent, so Shopify does not delete them", () => {
   const withRemoved = [...rows, { sku: "ATEST1RD-S", colour: "Red", size: "S", cost: "10.00", stock: 0, removed: true, shopifyVariantId: "gid://shopify/ProductVariant/9" }];
-  const { input } = buildProductSetInput({
+  const { input, premiumSkuByOptions } = buildProductSetInput({
     style: { ...style, shopifyProductId: "gid://shopify/Product/99" },
     variants: withRemoved,
   });
-  assert.ok(input.variants.some((v) => v.sku === "ATEST1RD-S"));
+  assert.equal(input.variants.length, 4);
+  assert.ok(input.variants.some((v) => v.id === "gid://shopify/ProductVariant/9"));
+  assert.equal(premiumSkuByOptions.get("Red|S"), "ATEST1RD-S");
   assert.ok(input.productOptions[0].values.some((v) => v.name === "Red"));
 });
 

@@ -60,6 +60,7 @@ model PremiumStyle {
   rawJson          String?
   status           String    @default("PENDING") // PENDING, FETCHED, IMPORTED, FAILED, REMOVED
   lastError        String?
+  sheetTags        String? // extra sheet columns as tags, JSON list ("season: Winter"), like Trends
   shopifyProductId String?
   importedAt       DateTime?
   createdAt        DateTime  @default(now())

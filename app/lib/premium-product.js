@@ -6,12 +6,17 @@
 // So:
 //   • we always send EVERY variant (including discontinued ones) with its existing ID,
 //     so a second import updates instead of deleting/duplicating;
-//   • on update we never send files, metafields, tags, title, description or status,
-//     because staff own those after the first import.
-// Cost goes only on the inventory item (admin-only), never in a metafield.
+//   • like the Trends app (F1, 1 Dec 2026), every import re-sends title, handle,
+//     description, vendor, product type, status and tags (staff edits to those are replaced);
+//   • files (photos), metafields and the template are sent on the FIRST import only;
+//   • variant metafields are never sent here (they would replace the variant's other
+//     fields, e.g. custom.variant_images): premium.sku is set with metafieldsSet afterwards.
+// Variant SKU = the style code (like the live AS Colour product); Premium's own SKU goes in
+// the hidden premium.sku variant field. Cost goes only on the inventory item (admin-only).
 import { calculatePrice, DEFAULT_PERCENT, DEFAULT_RULE } from "./premium-pricing.js";
+import { PREMIUM_TAG, VENDOR, sizeLabels, productHandle, productTags } from "./premium-naming.js";
 
-export const PREMIUM_TAG = "Premium Apparel";
+export { PREMIUM_TAG };
 export const STYLE_METAFIELD = { namespace: "premium", key: "style" };
 // Shopify can only look products up by a "custom ID" metafield of type `id`
 // (automatically unique, so two products can never share a style code).
@@ -72,7 +77,11 @@ const sortBy = (order) => (a, b) => {
  * @param {Map}     [args.variantIdsBySku] sku → Shopify variant GID (from Shopify); falls back to the rows
  * @param {string}  [args.productId]      Shopify product GID if the product already exists
  * @param {string}  [args.templateSuffix] product template, e.g. "premium-apparel"
- * @returns {{ input: object, isCreate: boolean }}
+ * @param {string[]} [args.sheetTags]     extra sheet columns as tags ("season: Winter")
+ * @param {string}  [args.handle]         web address to use (default: title + style code)
+ * @returns {{ input: object, isCreate: boolean, premiumSkuByOptions: Map }}
+ *   premiumSkuByOptions: "Colour|Size" (as shown in Shopify) → Premium SKU, so the import can
+ *   tell which Shopify variant is which (they all share the style code as SKU).
  */
 export function buildProductSetInput({
   style,
@@ -82,6 +91,8 @@ export function buildProductSetInput({
   variantIdsBySku = new Map(),
   productId = null,
   templateSuffix = null,
+  sheetTags = [],
+  handle = null,
 }) {
   if (!style?.style) throw new Error("buildProductSetInput needs a style row");
   if (!variants?.length) throw new Error(`Style ${style.style} has no SKUs – fetch it from Premium first`);
@@ -114,18 +125,24 @@ export function buildProductSetInput({
       sortBy(order.sizes)(a.size, b.size),
   );
 
+  // Sizes as Premium's website shows them (women's "LS" → "S"); Premium's code stays in premium.sku
+  const labels = sizeLabels([...order.sizes, ...rows.map((v) => v.size)]);
+  const sizeLabel = (v) => labels.get(String(v.size).trim()) ?? v.size;
+
   const seen = new Set();
+  const premiumSkuByOptions = new Map();
   for (const v of rows) {
-    const key = `${colourLabel(v)}|${v.size}`;
+    const key = `${colourLabel(v)}|${sizeLabel(v)}`;
     if (seen.has(key)) throw new Error(`Style ${style.style}: two SKUs have the same colour and size (${key})`);
     seen.add(key);
+    premiumSkuByOptions.set(key, v.sku);
   }
 
   const existingId = productId || style.shopifyProductId || null;
   const isCreate = !existingId;
 
   const colourValues = unique(rows.map(colourLabel));
-  const sizeValues = unique(rows.map((v) => v.size));
+  const sizeValues = unique(rows.map(sizeLabel));
 
   const variantInputs = rows.map((v) => {
     const d = details.get(v.sku);
@@ -134,12 +151,12 @@ export function buildProductSetInput({
       ...(id && !isCreate ? { id } : {}),
       optionValues: [
         { optionName: COLOUR, name: colourLabel(v) },
-        { optionName: SIZE, name: v.size },
+        { optionName: SIZE, name: sizeLabel(v) },
       ],
-      sku: v.sku,
+      sku: style.style, // the style code, like AS Colour ("SKU: 5001" on the product page)
       price: calculatePrice(v.cost, rule, percent),
       inventoryPolicy: "DENY", // don't sell when out of stock
-      inventoryItem: { sku: v.sku, cost: v.cost, tracked: true },
+      inventoryItem: { sku: style.style, cost: v.cost, tracked: true },
       ...(d?.barcode ? { barcodes: [barcodeInput(d.barcode)] } : {}),
     };
     if (isCreate) {
@@ -163,21 +180,29 @@ export function buildProductSetInput({
     variants: variantInputs,
   };
 
+  // Sent on EVERY import, like Trends: title, handle, description, vendor, type, status, tags
+  const title = productTitle(style, raw);
+  const category = style.category || raw.category || "";
+  Object.assign(input, {
+    title,
+    handle: handle || productHandle(title, style.style),
+    descriptionHtml: raw.html_description || "",
+    vendor: VENDOR, // "Premium Apparel", like Trends' "TRENDS"; the real brand stays in our DB
+    productType: category,
+    status: "ACTIVE", // like Trends (active unless the supplier removed it)
+    tags: productTags({ style: style.style, category, sheetTags }),
+  });
+
+  // First import only: photos, the premium.style lookup field and the template
   if (isCreate) {
     Object.assign(input, {
-      title: productTitle(style, raw),
-      descriptionHtml: raw.html_description || "",
-      vendor: style.brand || raw.brand || "",
-      productType: style.category || raw.category || "",
-      status: "DRAFT",
-      tags: [PREMIUM_TAG],
       metafields: [{ ...STYLE_METAFIELD, type: STYLE_METAFIELD_TYPE, value: style.style }],
       files: imageFiles(raw, style),
       ...(templateSuffix ? { templateSuffix } : {}),
     });
   }
 
-  return { input, isCreate };
+  return { input, isCreate, premiumSkuByOptions };
 }
 
 // Premium titles start with the style code ("101CVC American Apparel CVC …"). Like the live

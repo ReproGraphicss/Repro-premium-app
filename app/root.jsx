@@ -1,4 +1,8 @@
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
+import premiumAdminStyles from "./styles/premium-admin.css?url";
+
+// The Trends-style look for every admin page (same way the Trends app loads trends-admin.css)
+export const links = () => [{ rel: "stylesheet", href: premiumAdminStyles }];
 
 export default function App() {
   return (

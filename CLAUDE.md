@@ -32,6 +32,50 @@ placing orders with Premium.
   I run them myself so the history is mine.
 - When something fails, show me the error and explain it before fixing it.
 
+## Decisions 1 Dec 2026 (Farhan): features follow the Trends app
+
+For FEATURES and app behaviour, copy the Trends app (Repro Vendor Management) exactly or as
+close as possible, even where older notes below say otherwise. The safety rules (live store
+read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `db push
+--accept-data-loss`, ask before deleting) still apply. Never copy Trends' security holes
+(public endpoint showing cost/markup, key falling back to SHOPIFY_API_SECRET, cron via GET).
+- New products **ACTIVE** (Trends: active unless the supplier marks it inactive); a style
+  Premium removes → DRAFT. This replaces the old "always DRAFT" rule.
+- Daily **full refresh like Trends** (02:02): re-sends title, description, photos, tags,
+  status — staff edits to those are overwritten, like Trends. Price & stock every **15 min**.
+  Catalog job every 30 min (fetch + import the next 25 uploaded codes automatically).
+- Vendor = **"Premium Apparel"** (like Trends uses "TRENDS"); keep the real brand from
+  Premium's API (`PremiumStyle.brand`) stored for later use.
+- **Variant SKU = style code** (e.g. `102`) like the live AS Colour product (theme shows
+  "SKU: 5001" = variant SKU, tees-polos lines 58–66/466); Premium's SKU (`A1022AR-LS`) goes
+  in a hidden admin-only variant field for syncing. Staff/users search and work by style code.
+  Sizes shown like Premium's website (women's `LS LM LL LXL L2XL` → `S M L XL 2XL`).
+- Tags like Trends: `Premium Apparel`, style code, category, extra sheet columns as
+  `name: value`. Handle like Trends: `title-stylecode`.
+- **Branding like AS Colour 5001** (live, read 1 Dec 2026): `custom.branding_options` →
+  metaobject "Print" (Print / Embroidery); `custom.logo_placement` → 6 variants of product
+  "Logo placement - print" (`logo-placement`); `custom.embroidery_logo_placement` → 3 of them.
+  Premium products copy these links from the reference product.
+- No quote/calculator work: the live store already has a "Get a Quote" page.
+- Build plan F1 product data · F2 branding · F3 Trends jobs · F4 Settings · F5 styles page ·
+  F6 Activity (with the Trends look, U5b–d), then H6–H7.
+- **F1 DONE + tested on dev (1 Dec 2026):** `app/lib/premium-naming.js` (+tests: `sizeLabels`,
+  `productHandle`, `productTags`, VENDOR, `PREMIUM_SKU_FIELD`). `buildProductSetInput`: variant
+  + inventory item SKU = style code; sizes via `sizeLabels`; every import re-sends title,
+  handle, description, vendor, productType, status ACTIVE, tags; create-only: files,
+  premium.style metafield, template; returns `premiumSkuByOptions` ("Colour|Size" → Premium
+  SKU). `importOneStyle`: `availableHandle` (adds -2… if taken), variants told apart by
+  selectedOptions, hidden `premium.sku` set with `metafieldsSet` (never productSet — it would
+  replace the variant's other metafields), stock/DB links by Premium SKU; `findProductByStyle`
+  reads premium.sku (fallback: old products whose SKU was still Premium's). Theme fields map by
+  premium.sku; Specifications sizes use labels. Sheet: extra columns → `tagsByCode`
+  ("column: value", empty cells skipped), saved in new column `PremiumStyle.sheetTags`
+  (migration `20261201000000_premium_sheet_tags`, SQLite + MySQL, applied with `migrate
+  deploy`; latest upload wins, like Trends). Dev result: 4 styles 0 created · 4 updated, all
+  ACTIVE, vendor Premium Apparel, SKU = style code, premium.sku 232/232, sizes S–2XL, sheet tags
+  on products; Full check 232 SKUs, 0 failed. 66 tests. Photos re-sent and "style removed by
+  Premium → Draft" come with F3.
+
 ## Safety rules — never break these
 
 1. Build and test only in the **dev store `repro-premium-apparel-dev.myshopify.com`**. The live

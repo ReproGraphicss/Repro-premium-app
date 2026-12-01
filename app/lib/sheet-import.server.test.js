@@ -7,7 +7,14 @@ const csv = (text, name = "styles.csv") => new File([text], name, { type: "text/
 
 test("reads the style column: capitals, duplicates removed", async () => {
   const result = await readStyleSheet(csv("style,notes\n101cvc,a\n102,b\n101CVC,dup\n 2004cvc ,c\n"));
-  assert.deepEqual(result, { codes: ["101CVC", "102", "2004CVC"], skipped: [] });
+  assert.deepEqual(result.codes, ["101CVC", "102", "2004CVC"]);
+  assert.deepEqual(result.skipped, []);
+});
+
+test("other columns become tags 'column: value', like Trends", async () => {
+  const result = await readStyleSheet(csv("Style,Season,Customer Type\n102,Winter,School\n1301,,Club\n102,Winter,Corporate\n"));
+  assert.deepEqual(result.tagsByCode["102"], ["season: Winter", "customer type: School", "customer type: Corporate"]);
+  assert.deepEqual(result.tagsByCode["1301"], ["customer type: Club"]); // empty cells ignored
 });
 
 test("also accepts a column called code or sku", async () => {

@@ -11,6 +11,8 @@
 //   variant custom.variant_images  each colour's photos, on the FIRST size of that colour only
 // Everything here is storefront-safe catalogue data. Never cost or markup.
 
+import { sizeLabels } from "./premium-naming.js";
+
 export const SPEC_TYPE = "specifications";
 export const FIELD = {
   specifications: { namespace: "custom", key: "specifications", type: "mixed_reference" },
@@ -82,7 +84,10 @@ export function paperQualityText(raw) {
 // Empty values are left out, so we never blank something staff typed into other fields.
 export function specificationFields(raw) {
   const { fit } = descriptionFacts(raw);
-  const sizes = sizeList(raw).join(", ");
+  // Sizes as shown on the product (women's "LS" → "S", like Premium's website)
+  const codes = sizeList(raw);
+  const labels = sizeLabels(codes);
+  const sizes = codes.map((code) => labels.get(code) ?? code).join(", ");
   const material = paperQualityText(raw);
   const features = featureList(raw).join(", ");
   const fields = [];
