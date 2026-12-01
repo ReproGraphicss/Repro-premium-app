@@ -328,8 +328,13 @@ Next:
      both + redeploy + new cron job. Manual test from Windows: PowerShell 5.1 splits
      `curl.exe -H "Authorization: Bearer …"` ("Could not resolve host: Bearer") — use
      `Invoke-RestMethod -Method Post -Headers @{ Authorization = "Bearer …" }` instead.
-     Manual test → ok, 232 SKUs checked. Still to confirm: View Output after the first
-     scheduled hour.
+     Manual test → ok, 232 SKUs checked. **H5 DONE:** first scheduled run 1 Dec 2026 08:00 UTC
+     (21:00 NZ): View Output = two `curl: (22) … 503` (app waking) then `{"ok":true …
+     "232 SKUs checked …"}` — the retry works; those 503 lines are normal every hour.
+     Passed on to Farhan (rule 2, we never touch Trends): Trends' cron secret is word-based,
+     not random — its owner should replace it. Never screenshot the shared cron list.
+   - **Next: U5 (Trends look, dev store), then H6 (production app) + H7 (Farhan installs on
+     live).**
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
