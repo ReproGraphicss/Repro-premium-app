@@ -9,9 +9,14 @@ import { nzDateTime, timeAgo, duration, runState, JOB_LABELS } from "../lib/admi
 
 const PAGE_SIZE = 25;
 const JOBS = [
-  { job: "sync", schedule: "Every hour, automatic", help: "Stock and prices of products already in Shopify." },
+  { job: "sync", schedule: "Every 15 minutes, automatic", help: "Stock and prices of products already in Shopify." },
+  {
+    job: "catalog",
+    schedule: "Every 30 minutes, automatic",
+    help: "Fetches and imports newly uploaded styles by itself, and refreshes each product about once a day (like Trends).",
+  },
   { job: "fetch", schedule: "When staff click Fetch", help: "Reads styles from Premium (read-only) into the app." },
-  { job: "import", schedule: "When staff click Import", help: "Creates or updates draft products in Shopify." },
+  { job: "import", schedule: "When staff click Import", help: "Creates or updates products in Shopify." },
 ];
 const JOB_FILTERS = [["ALL", "All jobs"], ...JOBS.map((j) => [j.job, JOB_LABELS[j.job]])];
 const STATE_FILTERS = [
@@ -26,7 +31,7 @@ const STATE_WHERE = {
   COMPLETED: { finishedAt: { not: null }, failed: 0 },
   UNFINISHED: { finishedAt: null },
 };
-const SYNC_LATE_HOURS = 2; // hourly job: warn when nothing succeeded for 2 hours
+const SYNC_LATE_HOURS = 1; // 15-minute job: warn when nothing succeeded for an hour
 
 const pick = (value, list, fallback) => (list.some(([k]) => k === value) ? value : fallback);
 
@@ -117,9 +122,10 @@ export default function Activity() {
       </s-button>
 
       {syncLate ? (
-        <s-banner tone="warning" heading="The hourly stock & price sync hasn't succeeded recently">
+        <s-banner tone="warning" heading="The stock & price sync hasn't succeeded recently">
           Last successful sync: {lastSyncOkAt ? `${timeAgo(lastSyncOkAt, now)} (${nzDateTime(lastSyncOkAt)})` : "never"}.
-          Once the app is hosted this runs every hour by itself; until then click Sync now on Premium styles.
+          It should run every 15 minutes by itself (Hostinger cron job); check the cron job, or click Sync now on
+          Premium styles.
           {lastSyncError ? ` Last error: ${lastSyncError}` : ""}
         </s-banner>
       ) : null}

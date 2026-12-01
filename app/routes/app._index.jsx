@@ -130,8 +130,14 @@ const SEGMENTS = [
   ["IMPORTED", "synced"],
   ["FAILED", "failed"],
   ["REMOVED", "removed"],
+  ["DISCONTINUED", "discontinued"],
 ];
-const SHORT_JOB = { sync: "Sync", fetch: "Fetch", import: "Import" };
+const SHORT_JOB = {
+  sync: "Sync",
+  catalog: "Catalog",
+  fetch: "Fetch",
+  import: "Import",
+};
 
 export default function Overview() {
   const d = useLoaderData();
@@ -188,9 +194,9 @@ export default function Overview() {
             <p className="pa-eyebrow">Premium Apparel operations</p>
             <h2>Supplier-to-Shopify overview</h2>
             <p>
-              Upload style codes, fetch them from Premium and import them to
-              Shopify as drafts. Stock and prices then update every hour by
-              themselves.
+              Upload style codes: the app fetches them from Premium and imports
+              them to Shopify by itself every 30 minutes, refreshes every
+              product daily, and updates stock and prices every 15 minutes.
             </p>
           </div>
           <div className="pa-dashboard-hero__actions">
@@ -277,7 +283,7 @@ export default function Overview() {
               <div>
                 <h3>Stock &amp; price sync</h3>
                 <p className="pa-card__meta">
-                  Hourly ·{" "}
+                  Every 15 min ·{" "}
                   <s-badge
                     tone={syncOk ? "success" : lastRun ? "critical" : "neutral"}
                   >

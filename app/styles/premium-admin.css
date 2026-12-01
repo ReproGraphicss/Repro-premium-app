@@ -641,6 +641,11 @@
 .pa-chart-fill--removed {
   background: #8a8a8a;
 }
+/* F3: removed from Premium's catalogue (product set to Draft) */
+.pa-chart-dot--discontinued,
+.pa-chart-fill--discontinued {
+  background: #c05717;
+}
 /* Blue "info" dot for the Ready-to-import tile (Trends passes "info" but had no rule) */
 .pa-metric__dot--info {
   background: #2c6ecb;

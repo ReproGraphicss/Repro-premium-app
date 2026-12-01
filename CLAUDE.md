@@ -99,6 +99,24 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   draft reference product). Lesson: a `.server` file can't be imported by page code even for a
   constant — keep shared constants in the plain file. Dev result: 4 styles, branding identical
   to the reference, size guides, turnaround, companions (101CVC none: only Singlet). 71 tests.
+  Theme preview of 102 checked: SKU 102, size guide, Print/Embroidery, Turnaround, Companion
+  Styles (1301, 2004CVC), Shipping and Returns, Care Instructions.
+- **F3 DONE + tested on dev (2 Dec 2026), Trends' jobs:** `/cron/premium?mode=` — `prices`
+  (default, stock+price sync, cron `*/15`) and `catalog` (cron `7,37`, `runCatalogJob` in
+  `premium-jobs.server.js`: `pickCatalogBatch` = PENDING → FETCHED → IMPORTED/DISCONTINUED not
+  refreshed for 24 h, batch `CATALOG_BATCH` 10 (env, max 20); fetch → `setProductsDraft` for
+  styles Premium removed → import; PremiumSyncLog job "catalog"; DB "already running" check).
+  Daily full refresh is done in batches (Hostinger: 120 s per request, sleeps after 300 s) —
+  each product refreshed ~daily. New status **DISCONTINUED** ("Removed by Premium"): an IMPORTED
+  style missing from Premium's catalogue keeps its Shopify link, product → DRAFT; found again →
+  FETCHED → next import ACTIVE. Refresh like Trends: gallery re-sent only when Premium's hero
+  photos differ (`galleryChanged`, so no daily re-uploads; replaces staff-added gallery photos),
+  short description + top line always (`fillThemeFields refresh`). `catalogShops()` = stores
+  with any uploads + offline session. Activity/Overview labels and schedules updated (sync warning
+  after 1 h). Dev test: 5 styles 0 created · 4 refreshed · 1 removed by Premium (fake ZZGONE on
+  the draft reference product; row left FAILED) in 24.9 s; second run "Nothing to do"; galleries
+  still 2 hero photos each. 73 tests. **Farhan to change hPanel cron: sync `*/15`, add catalog
+  `7,37` (commands in README).**
 
 ## Safety rules — never break these
 

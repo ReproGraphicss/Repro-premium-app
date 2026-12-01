@@ -149,17 +149,34 @@ export function variantsFromStyle(product) {
 
 // Look up the given styles in Premium's catalogue and save them for this shop.
 // Found → FETCHED (or stays IMPORTED). Not found → FAILED.
-// Returns { fetched, failed, failedStyles }.
+// F3, like Trends ("inactive at the supplier → Draft"): an IMPORTED style that Premium no longer
+// has becomes DISCONTINUED ("Removed by Premium"); it keeps its Shopify link and is returned in
+// `discontinued` so the caller sets the Shopify product to DRAFT. Never deleted. If Premium
+// brings it back, the next fetch makes it FETCHED and the next import makes it ACTIVE again.
+// Returns { fetched, failed, failedStyles, discontinued: [{ style, productId }] }.
 export async function fetchStylesFromPremium(shop, styles) {
   const { token } = await requirePremiumToken(shop); // never fetch RRP prices as cost
   const catalogue = await getCatalogue({ token });
-  const result = { fetched: 0, failed: 0, failedStyles: [] };
+  const result = { fetched: 0, failed: 0, failedStyles: [], discontinued: [] };
 
   for (const rawStyle of styles) {
     const style = String(rawStyle).trim().toUpperCase();
     const product = catalogue.get(style);
 
     if (!product) {
+      const existing = await prisma.premiumStyle.findUnique({ where: { shop_style: { shop, style } } });
+      if (existing?.shopifyProductId && ["IMPORTED", "DISCONTINUED"].includes(existing.status)) {
+        await prisma.premiumStyle.update({
+          where: { id: existing.id },
+          data: {
+            status: "DISCONTINUED",
+            importedAt: new Date(), // re-checked again after 24 h by the catalog job
+            lastError: `Removed from Premium's catalogue (checked ${new Date().toISOString().slice(0, 10)}): set to Draft in Shopify. It becomes Active again if Premium brings it back.`,
+          },
+        });
+        result.discontinued.push({ style, productId: existing.shopifyProductId });
+        continue;
+      }
       await prisma.premiumStyle.upsert({
         where: { shop_style: { shop, style } },
         create: { shop, style, status: "FAILED", lastError: "Style not found in Premium's catalogue" },
@@ -194,6 +211,8 @@ async function saveStyle(shop, style, product) {
     where: { shop_style: { shop, style } },
   });
   // An already-imported style keeps its IMPORTED status; we only refresh its data.
+  // A style Premium had removed (DISCONTINUED) and now has again → FETCHED, so the next import
+  // updates it and sets it ACTIVE again.
   const status = existing?.status === "IMPORTED" ? "IMPORTED" : "FETCHED";
 
   const styleData = {

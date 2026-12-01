@@ -9,7 +9,10 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { readStyleSheet } from "../lib/sheet-import.server";
 import { fetchStylesFromPremium } from "../lib/premium.server";
-import { importStylesToShopify } from "../lib/premium-import.server";
+import {
+  importStylesToShopify,
+  setProductsDraft,
+} from "../lib/premium-import.server";
 import { runPremiumSync } from "../lib/premium-sync.server";
 import { calculatePrice } from "../lib/premium-pricing";
 import { productTitle } from "../lib/premium-product";
@@ -19,7 +22,7 @@ import { nzDateTime, STATUS_BADGE, stylePhoto } from "../lib/admin-format";
 //   number cards · Product management card (all actions) · filters · table (25 per page)
 
 // Fetch refreshes these (IMPORTED stay IMPORTED; click Import to push changes). REMOVED skipped.
-const FETCHABLE = ["PENDING", "FAILED", "FETCHED", "IMPORTED"];
+const FETCHABLE = ["PENDING", "FAILED", "FETCHED", "IMPORTED", "DISCONTINUED"];
 // Import sends these (IMPORTED = update the existing product).
 const IMPORTABLE = ["FETCHED", "IMPORTED"];
 const PAGE_SIZE = 25;
@@ -31,6 +34,7 @@ const STATUS_FILTERS = [
   ["IMPORTED", "In Shopify"],
   ["FAILED", "Failed"],
   ["REMOVED", "Deleted in Shopify"],
+  ["DISCONTINUED", "Removed by Premium"],
 ];
 const SORTS = {
   updated: ["Recently updated", { updatedAt: "desc" }],
@@ -175,7 +179,7 @@ export const action = async ({ request }) => {
     .filter((s) => STYLE_CODE.test(s))
     .slice(0, 100);
 
-  if (intent === "fetch") return fetchAction(shop);
+  if (intent === "fetch") return fetchAction(admin, shop);
   if (intent === "import") return importAction(admin, shop);
   if (intent === "fetchSelected" || intent === "importSelected") {
     if (!selected.length)
@@ -184,7 +188,7 @@ export const action = async ({ request }) => {
         message: "Tick at least one style in the table first.",
       };
     return intent === "fetchSelected"
-      ? fetchAction(shop, selected)
+      ? fetchAction(admin, shop, selected)
       : importAction(admin, shop, selected);
   }
   if (intent === "sync") return runPremiumSync(admin, shop); // only what Premium changed
@@ -245,7 +249,7 @@ async function uploadAction(shop, file) {
 }
 
 // Fetch from Premium (all fetchable styles, or only the ticked ones). Logged in Activity.
-async function fetchAction(shop, only = null) {
+async function fetchAction(admin, shop, only = null) {
   const rows = await prisma.premiumStyle.findMany({
     where: {
       shop,
@@ -270,10 +274,18 @@ async function fetchAction(shop, only = null) {
       shop,
       rows.map((r) => r.style),
     );
+    // Like Trends: a style Premium removed → its Shopify product goes to Draft (never deleted)
+    await setProductsDraft(
+      admin,
+      result.discontinued.map((d) => d.productId),
+    );
     const message =
       `${result.fetched} fetched · ${result.failed} failed` +
       (result.failedStyles.length
         ? ` (${result.failedStyles.join(", ")})`
+        : "") +
+      (result.discontinued.length
+        ? ` · ${result.discontinued.length} removed by Premium, set to Draft (${result.discontinued.map((d) => d.style).join(", ")})`
         : "") +
       (result.fetched ? ". Next: Import to Shopify." : "");
     await prisma.premiumSyncLog.update({
@@ -428,7 +440,7 @@ export default function PremiumStylesPage() {
             counts.FETCHED ?? 0,
             `${counts.PENDING ?? 0} still to fetch`,
           ],
-          ["In Shopify", imported, "Kept up to date every hour"],
+          ["In Shopify", imported, "Stock & prices every 15 min"],
           ["Needs attention", attention, "Failed, deleted or with a problem"],
         ].map(([label, value, caption]) => (
           <s-box
@@ -452,9 +464,10 @@ export default function PremiumStylesPage() {
       {/* Product management: every action in one place */}
       <s-section heading="Product management">
         <s-paragraph color="subdued">
-          1. Upload a sheet with a &quot;style&quot; column · 2. Fetch from
-          Premium (read-only) · 3. Import to Shopify as Draft (20 per click) ·
-          Stock and prices then update every hour.
+          Upload a sheet with a &quot;style&quot; column: every 30 minutes the
+          app fetches and imports new styles by itself (like Trends) and
+          refreshes each product daily; stock and prices update every 15
+          minutes. The buttons below do the same straight away.
         </s-paragraph>
         <s-stack gap="base">
           <Form method="post" encType="multipart/form-data">

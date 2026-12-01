@@ -219,7 +219,7 @@ export function productTitle(style, raw = {}) {
 // The product gallery gets only Premium's general ("hero") photos, like the live AS Colour
 // products. Colour photos are linked per colour via custom.variant_images instead.
 // A style without hero photos falls back to the first photo of its first colour.
-function imageFiles(raw, style) {
+export function imageFiles(raw, style) {
   let urls = unique((raw.hero ?? []).filter(Boolean));
   if (!urls.length) {
     const first = (raw.colours ?? []).flatMap((c) => c.images ?? []).find(Boolean);

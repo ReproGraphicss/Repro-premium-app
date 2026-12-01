@@ -13,7 +13,14 @@
 // POS Pro or extra subscriptions on the live store). It only has read_locations.
 import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
-import { buildProductSetInput, productTitle, STYLE_METAFIELD, STYLE_METAFIELD_TYPE } from "./premium-product.js";
+import {
+  buildProductSetInput,
+  imageFiles,
+  productTitle,
+  STYLE_METAFIELD,
+  STYLE_METAFIELD_TYPE,
+} from "./premium-product.js";
+import { galleryChanged } from "./premium-jobs.js";
 import { PREMIUM_SKU_FIELD, productHandle } from "./premium-naming.js";
 import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
 import { pickTrendsChannels } from "./premium-channels.js";
@@ -50,6 +57,22 @@ export function throwUserErrors(what, userErrors) {
 }
 
 // ---------- one-time setup ----------
+
+// F3, like Trends ("inactive at the supplier → Draft"): sets products to DRAFT. Never deletes.
+// Used for styles Premium removed from its catalogue.
+export async function setProductsDraft(admin, productIds) {
+  for (const id of [...new Set((productIds ?? []).filter(Boolean))]) {
+    const data = await gql(
+      admin,
+      `#graphql
+      mutation PremiumSetDraft($product: ProductUpdateInput!) {
+        productUpdate(product: $product) { product { id status } userErrors { field message } }
+      }`,
+      { product: { id, status: "DRAFT" } },
+    );
+    throwUserErrors("Could not set the product to Draft", data.productUpdate.userErrors);
+  }
+}
 
 // Read-only list of the store's active locations, for the Settings dropdown.
 // Returns { primary: { id, name }, locations: [{ id, name }] }.
@@ -159,6 +182,7 @@ async function findProductByStyle(admin, style, locationId) {
       productByIdentifier(identifier: $identifier) {
         id
         templateSuffix
+        media(first: 30) { nodes { ... on MediaImage { image { url } } } }
         variants(first: $first) {
           pageInfo { hasNextPage }
           nodes {
@@ -189,6 +213,7 @@ async function findProductByStyle(admin, style, locationId) {
   return {
     id: product.id,
     templateSuffix: product.templateSuffix || null,
+    galleryUrls: product.media.nodes.map((m) => m?.image?.url).filter(Boolean), // product photos now
     variants: product.variants.nodes.map((v) => ({
       id: v.id,
       sku: v.premiumSku?.value || v.sku,
@@ -354,6 +379,15 @@ async function importOneStyle(
   });
   // A product imported before a template was chosen gets it once; a template staff picked stays.
   if (!isCreate && templateSuffix && !existing.templateSuffix) input.templateSuffix = templateSuffix;
+  // F3, like Trends' full refresh: the gallery follows Premium's photos. Sent ONLY when Premium's
+  // photos differ from the product's gallery (otherwise Shopify would re-upload them every day).
+  // productSet replaces the whole gallery, so a photo staff added by hand is replaced too.
+  if (!isCreate) {
+    const premiumPhotos = imageFiles(raw, styleRow);
+    if (premiumPhotos.length && galleryChanged(premiumPhotos.map((f) => f.originalSource), existing.galleryUrls)) {
+      input.files = premiumPhotos;
+    }
+  }
 
   const product = await productSet(admin, input, existing?.id ?? null);
 
@@ -393,7 +427,13 @@ async function importOneStyle(
   const notes = [];
   if (themeFields?.ready) {
     try {
-      await fillThemeFields(admin, { productId: product.id, raw: { ...raw, style: styleRow.style }, status: themeFields });
+      // refresh: like Trends, short description and top line always follow Premium's data
+      await fillThemeFields(admin, {
+        productId: product.id,
+        raw: { ...raw, style: styleRow.style },
+        status: themeFields,
+        refresh: true,
+      });
     } catch (error) {
       notes.push(`theme fields failed: ${error.message}`);
     }

@@ -285,7 +285,7 @@ async function createFiles(admin, items) {
  * Fills the app-owned theme fields for one product (AS Colour benchmark).
  * @returns {Promise<{ specifications: string, paperQuality: string, shortDescription: string, variantImages: number, filesUploaded: number }>}
  */
-export async function fillThemeFields(admin, { productId, raw, status }) {
+export async function fillThemeFields(admin, { productId, raw, status, refresh = false }) {
   if (!status?.ready) {
     return { specifications: "skipped", paperQuality: "skipped", shortDescription: "skipped", variantImages: 0, filesUploaded: 0 };
   }
@@ -351,8 +351,8 @@ export async function fillThemeFields(admin, { productId, raw, status }) {
     }
   }
 
-  // 2. Short description (only if empty)
-  if (!product.shortDescription?.value) {
+  // 2. Short description (when empty; with refresh = like Trends, always from Premium)
+  if (refresh || !product.shortDescription?.value) {
     const richText = featuresRichText(raw);
     if (richText) {
       metafields.push({ ownerId: productId, ...FIELD.shortDescription, value: richText });
@@ -363,7 +363,7 @@ export async function fillThemeFields(admin, { productId, raw, status }) {
   }
 
   // 3. Top line, like AS Colour's "180gsm, 100% combed cotton." (only if empty)
-  if (!product.paperQuality?.value) {
+  if (refresh || !product.paperQuality?.value) {
     const text = paperQualityText(raw);
     if (text) {
       metafields.push({ ownerId: productId, ...FIELD.paperQuality, value: text });

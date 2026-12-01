@@ -125,15 +125,29 @@ Same Hostinger account as the Trends app, but its **own** sub-domain and databas
 9. In the app's Settings: save the Premium token, set the markup, location and template `tees-polos`. Import one small batch and check it before anything else.
 10. Add the cron job (below) only after that works.
 
-## Cron job: hourly stock and price sync
+## Cron jobs (like the Trends app)
 
-Create one **Custom** cron job in hPanel, every hour (`0 * * * *`):
+Create these as **Custom** cron jobs in hPanel. Replace `YOUR_CRON_SECRET` with the server's `CRON_SECRET`. `--retry` is needed: Hostinger puts the app to sleep after 5 quiet minutes and the first answer while it wakes up is 503 "Application is starting".
+
+### 1. Stock and price sync: every 15 minutes
+
+**Cron expression:** `*/15 * * * *`
 
 ```
-/usr/bin/curl -fsS --max-time 60 -X POST -H "Authorization: Bearer YOUR_CRON_SECRET" https://premium.reprographics.co.nz/cron/premium
+/usr/bin/curl -fsS --retry 6 --retry-delay 10 --max-time 60 -X POST -H "Authorization: Bearer YOUR_CRON_SECRET" https://premium.reprographics.co.nz/cron/premium
 ```
 
-Replace `YOUR_CRON_SECRET` with the server's `CRON_SECRET`. The address answers 405 to GET and 401 to a missing or wrong secret. Each run appears on the app's **Activity** page; a warning shows there when no sync has succeeded for 2 hours.
+### 2. Catalog: auto import + daily refresh, every 30 minutes
+
+Fetches and imports newly uploaded style codes by itself, then refreshes products not refreshed for 24 hours (title, description, tags, status, photos when Premium's changed, branding, size guide…), like Trends' daily full refresh. A style Premium removed is set to Draft. It works in batches of 10 styles (set `CATALOG_BATCH`, max 20) so each run stays under Hostinger's 120-second limit.
+
+**Cron expression:** `7,37 * * * *` (the 7-minute offset keeps it apart from the sync, like Trends' offsets)
+
+```
+/usr/bin/curl -fsS --retry 6 --retry-delay 10 --max-time 110 -X POST -H "Authorization: Bearer YOUR_CRON_SECRET" "https://premium.reprographics.co.nz/cron/premium?mode=catalog"
+```
+
+The address answers 405 to GET, 401 to a missing or wrong secret and 400 to an unknown mode. Each run appears on the app's **Activity** page; a warning shows there when no sync has succeeded for an hour.
 
 ## Troubleshooting on Hostinger
 

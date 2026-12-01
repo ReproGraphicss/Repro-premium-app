@@ -47,7 +47,12 @@ export function runState(log, now) {
   return { label: "completed", tone: "success" };
 }
 
-export const JOB_LABELS = { sync: "Stock & price sync", fetch: "Fetch from Premium", import: "Import to Shopify" };
+export const JOB_LABELS = {
+  sync: "Stock & price sync",
+  catalog: "Catalog: auto import + daily refresh",
+  fetch: "Fetch from Premium",
+  import: "Import to Shopify",
+};
 
 // Style status → badge label + tone (same words staff see everywhere)
 export const STATUS_BADGE = {
@@ -56,6 +61,7 @@ export const STATUS_BADGE = {
   IMPORTED: { label: "In Shopify", tone: "success" },
   FAILED: { label: "Failed", tone: "critical" },
   REMOVED: { label: "Deleted in Shopify", tone: "warning" },
+  DISCONTINUED: { label: "Removed by Premium", tone: "warning" }, // F3: product set to Draft
 };
 
 // First photo of a saved Premium style (hero, else first colour photo), or null
