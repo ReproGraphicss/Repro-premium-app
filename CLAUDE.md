@@ -310,6 +310,26 @@ Next:
      login refused; no x-powered-by. **H2 DONE.** Open: HTTPS (SSL certificate) not issued
      yet — needed before H4 (Shopify requires https). Prisma's "update available" box is
      hidden with PRISMA_HIDE_UPDATE_MESSAGE in server.mjs.
+   - **H4 DONE (1 Dec 2026):** `shopify.app.toml` application_url =
+     https://premium.reprographics.co.nz, redirect `/auth/callback`; `shopify.cmd app deploy`
+     released dev app version repro-premium-app-2. The dev store kept loading the old
+     trycloudflare tunnel until **Dev Console → "Clean dev preview"** (do this whenever
+     `shopify app dev` has run; while it runs the dev store uses the local app). Hosted app,
+     own empty MySQL DB: token saved (encrypted with the server's ENCRYPTION_KEY), markup 40,
+     template tees-polos; sheet `C:\Users\DELL\Downloads\premium-test-styles.csv` (101CVC, 102,
+     1301, 2004CVC, 101cvc, FAKE999) → 5 styles; Fetch 4 + FAKE999 failed; Import **0 created ·
+     4 updated · 0 failed** (no duplicates); Sync now 232 SKUs (first run). UI note for U5: the
+     token field keeps its dots after Save token — clear it after a successful save.
+   - **H5 (1 Dec 2026):** Hostinger cron (plan-wide list, shared with Trends — touch only ours)
+     `0 * * * *`: `/usr/bin/curl -fsS --retry 6 --retry-delay 10 --max-time 60 -X POST -H
+     "Authorization: Bearer …" https://premium.reprographics.co.nz/cron/premium`. The retry is
+     needed: lsnode sleeps the app after 300 s idle and the first request gets 503 "Application
+     is starting". First 401 = hPanel CRON_SECRET ≠ password manager → new CRON_SECRET set in
+     both + redeploy + new cron job. Manual test from Windows: PowerShell 5.1 splits
+     `curl.exe -H "Authorization: Bearer …"` ("Could not resolve host: Bearer") — use
+     `Invoke-RestMethod -Method Post -Headers @{ Authorization = "Bearer …" }` instead.
+     Manual test → ok, 232 SKUs checked. Still to confirm: View Output after the first
+     scheduled hour.
    - (was: P3 production toml, env example,
      README, `embedded`; P4 cron shops by offline session + DB run lock; P5 local rehearsal.
 2. **DONE + tested on dev (28 Nov 2026): auto-reprice on markup change.** In
