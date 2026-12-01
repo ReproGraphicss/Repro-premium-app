@@ -21,6 +21,11 @@ import {
   themeFieldsStatus,
 } from "../lib/premium-theme-fields.server";
 import { calculatePrice, DEFAULT_PERCENT } from "../lib/premium-pricing";
+import {
+  readBrandingReference,
+  setupDevBrandingReference,
+} from "../lib/premium-extras.server";
+import { DEFAULT_BRANDING_REFERENCE } from "../lib/premium-extras";
 import { runPremiumSync } from "../lib/premium-sync.server";
 
 const MAX_PERCENT = 1000;
@@ -65,9 +70,25 @@ export const loader = async ({ request }) => {
   } catch (error) {
     channels = { found: [], missing: [], error: error.message };
   }
+  // Read-only: the product whose branding Premium products copy (F2, default AS Colour 5001)
+  const brandingReference =
+    settings?.brandingReference || DEFAULT_BRANDING_REFERENCE;
+  let branding;
+  try {
+    const ref = await readBrandingReference(admin, brandingReference);
+    branding = {
+      found: ref.found && ref.fields.length > 0,
+      title: ref.title ?? null,
+      summary: ref.summary,
+    };
+  } catch (error) {
+    branding = { found: false, title: null, summary: error.message };
+  }
 
   return {
     channels,
+    brandingReference: settings?.brandingReference ?? "",
+    branding,
     token: describeTokenSource(settings),
     pricingPercent: settings?.pricingPercent ?? DEFAULT_PERCENT,
     locationId: settings?.locationId ?? "",
@@ -139,13 +160,16 @@ export const action = async ({ request }) => {
       const report = await setupDevThemeFields(admin, shop);
       const created = report.filter((r) => r.status === "created").length;
       const odd = report.filter((r) => r.status.startsWith("DIFFERENT"));
+      // F2: test copy of the live branding items (Print options, logo placements, reference)
+      const branding = await setupDevBrandingReference(admin, shop, DEV_SHOP);
       return {
         ok: odd.length === 0,
         message:
           `Theme fields: ${created} created, ${report.length - created - odd.length} already there` +
           (odd.length
             ? ` · different type, left alone: ${odd.map((r) => r.name).join(", ")}`
-            : ""),
+            : "") +
+          ` · Branding test copy: ${branding.join("; ")}`,
       };
     } catch (error) {
       return { ok: false, message: error.message };
@@ -199,11 +223,27 @@ export const action = async ({ request }) => {
       };
     }
 
+    // Branding reference: a product handle (letters, numbers, dashes). Empty = AS Colour 5001.
+    const brandingReference = String(form.get("brandingReference") ?? "")
+      .trim()
+      .toLowerCase();
+    if (!/^[a-z0-9-]{0,255}$/.test(brandingReference)) {
+      return {
+        ok: false,
+        message:
+          "Branding copied from: use the product's web address handle, e.g. ascolour-mens-staple-t-shirts.",
+      };
+    }
+
     const data = {
       pricingRule: "markup", // decided: sell price = cost + markup %
       pricingPercent: Math.round(percent * 100) / 100,
       locationId: locationId || null,
       templateSuffix: templateSuffix || null,
+      brandingReference:
+        brandingReference && brandingReference !== DEFAULT_BRANDING_REFERENCE
+          ? brandingReference
+          : null,
     };
     const before = await prisma.premiumSettings.findUnique({ where: { shop } });
     await prisma.premiumSettings.upsert({
@@ -313,6 +353,13 @@ export default function SettingsPage() {
       area: "Theme fields",
       value: data.themeFields.ready ? "Ready" : "Missing",
       tone: data.themeFields.ready ? "success" : "warning",
+    },
+    {
+      area: "Branding",
+      value: data.branding.found
+        ? `Like ${data.branding.title}`
+        : "Reference not found",
+      tone: data.branding.found ? "success" : "warning",
     },
     {
       area: "Sales channels",
@@ -546,6 +593,23 @@ export default function SettingsPage() {
               placeholder="tees-polos"
               details="tees-polos = product.tees-polos.json, like the store's other tees and polos. Set on new products and on imported products without a template; a template staff chose is never changed. Empty = the theme's default."
             />
+            <s-box paddingBlockStart="base">
+              <s-text-field
+                name="brandingReference"
+                label="Branding copied from (product handle)"
+                value={data.brandingReference}
+                placeholder={DEFAULT_BRANDING_REFERENCE}
+                details="Every Premium product gets this product's branding options (Print / Embroidery), its print and embroidery logo positions and its Shipping & Returns text, on every import. Empty = AS Colour Mens Staple T-Shirts (5001)."
+              />
+            </s-box>
+            <s-paragraph>
+              <s-badge tone={data.branding.found ? "success" : "warning"}>
+                {data.branding.found ? "Found" : "Check"}
+              </s-badge>{" "}
+              {data.branding.found
+                ? `${data.branding.title}: ${data.branding.summary}`
+                : data.branding.summary}
+            </s-paragraph>
           </s-section>
 
           <s-stack direction="inline" justifyContent="end">
@@ -577,11 +641,15 @@ export default function SettingsPage() {
           </s-stack>
           <s-stack gap="base">
             <s-paragraph color="subdued">
-              On import the app fills Specifications (fabric, size range), the
-              top line (weight + fabric), Short description (Premium features)
-              and each colour&apos;s photos, only where they are still empty.
-              Size guide, Shipping &amp; Returns, Companion styles, Branding and
-              Logo placement stay with staff.
+              On every import the app fills, from Premium&apos;s data:
+              Specifications (sizes, fabric, turnaround), the Size guide (drawn
+              from Premium&apos;s size chart) and Companion styles (same
+              category); the top line (weight + fabric), Short description
+              (features) and each colour&apos;s photos when they are still
+              empty. Branding options, print and embroidery
+              logo positions and Shipping &amp; Returns are copied from the
+              &quot;Branding copied from&quot; product above. Care instructions
+              come from the template itself.
             </s-paragraph>
             {data.themeFields.ready ? null : (
               <s-banner tone="warning">

@@ -12,6 +12,7 @@
 // Everything here is storefront-safe catalogue data. Never cost or markup.
 
 import { sizeLabels } from "./premium-naming.js";
+import { turnaroundText } from "./premium-extras.js";
 
 export const SPEC_TYPE = "specifications";
 export const FIELD = {
@@ -95,6 +96,9 @@ export function specificationFields(raw) {
   const fabric = [material, features].filter(Boolean).join(" · ");
   if (size) fields.push({ key: "size", value: size });
   if (fabric) fields.push({ key: "paper_stock", value: fabric });
+  // F2: where it ships from (Premium's ships_from_au), shown as "Turnaround" by the template
+  const turnaround = turnaroundText(raw);
+  if (turnaround) fields.push({ key: "turnaround", value: turnaround });
   return fields;
 }
 

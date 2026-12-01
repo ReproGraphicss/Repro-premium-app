@@ -75,6 +75,30 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   ACTIVE, vendor Premium Apparel, SKU = style code, premium.sku 232/232, sizes S–2XL, sheet tags
   on products; Full check 232 SKUs, 0 failed. 66 tests. Photos re-sent and "style removed by
   Premium → Draft" come with F3.
+- **How the live tees-polos template works (read 1 Dec 2026):** branding is central in the
+  theme editor — fallback options "Print/Embroidery" with icons, `logo_placement_product` =
+  `logo-placement` ("Logo placement - print", 6 variants) used when a product's own fields are
+  empty; per-product fields override (`custom.branding_options`, `print_logo_placement`,
+  `embroidery_logo_placement`, `logo_placement`). Care Instructions = fixed text in the template
+  JSON (for all products). Shipping and Returns = `custom.shipping_and_returns`. Size Guide button
+  = `custom.size_guide` IMAGE. Companion Styles = `custom.companion_styles`. Specifications rows:
+  size, paper_stock ("Fabric"), minimum_order, credentials, turnaround. No duplicate template
+  needed for Premium.
+- **F2 DONE + tested on dev (1 Dec 2026):** `app/lib/premium-extras.js` (+tests):
+  `parseSizeChart`, `sizeChartSvg` (dark header, sizes like the buttons via `chartSizeLabel`,
+  zebra rows, no notes), `turnaroundText` (ships_from_au → Specifications "Turnaround"),
+  `pickCompanions` (≤4, same category, same brand first), `DEFAULT_BRANDING_REFERENCE`
+  (`ascolour-mens-staple-t-shirts`). `premium-extras.server.js`: `readBrandingReference` (once per
+  run), `fillExtras` (copies branding_options, logo_placement, print/embroidery_logo_placement,
+  shipping_and_returns EXACTLY from the reference; size guide SVG uploaded via staged upload,
+  file name has a content hash so it is reused; companions) — every import, like Trends.
+  Shopify accepts SVG as a MediaImage and serves it at any width (tested). Settings: "Branding
+  copied from" (new column `PremiumSettings.brandingReference`, migration
+  `20261201010000_premium_branding_reference`) + Branding tile; dev setup button also creates
+  `setupDevBrandingReference` (DEV ONLY: Print metaobject, "Logo placement - print" 6 variants,
+  draft reference product). Lesson: a `.server` file can't be imported by page code even for a
+  constant — keep shared constants in the plain file. Dev result: 4 styles, branding identical
+  to the reference, size guides, turnaround, companions (101CVC none: only Singlet). 71 tests.
 
 ## Safety rules — never break these
 

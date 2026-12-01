@@ -46,12 +46,13 @@ model Session {
 
 // Settings for the Premium connection (one row per store)
 model PremiumSettings {
-  shop           String  @id @db.VarChar(255)
-  encryptedToken String? @db.Text
-  pricingRule    String  @default("markup") @db.VarChar(20) // "markup" or "margin"
-  pricingPercent Float   @default(40)
-  locationId     String? @db.VarChar(255)
-  templateSuffix String? @db.VarChar(255)
+  shop              String  @id @db.VarChar(255)
+  encryptedToken    String? @db.Text
+  pricingRule       String  @default("markup") @db.VarChar(20) // "markup" or "margin"
+  pricingPercent    Float   @default(40)
+  locationId        String? @db.VarChar(255)
+  templateSuffix    String? @db.VarChar(255)
+  brandingReference String? @db.VarChar(255) // handle of the product whose branding Premium products copy (F2)
 }
 
 // One row per Premium style, e.g. 101CVC

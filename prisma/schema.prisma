@@ -14,39 +14,36 @@ datasource db {
 }
 
 model Session {
-  id            String    @id
-  shop          String
-  state         String
-  isOnline      Boolean   @default(false)
-  scope         String?
-  expires       DateTime?
-  accessToken   String
-  userId        BigInt?
-  firstName     String?
-  lastName      String?
-  email         String?
-  accountOwner  Boolean   @default(false)
-  locale        String?
-  collaborator  Boolean?  @default(false)
-  emailVerified Boolean?  @default(false)
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
 }
 
-
-
-
 // lines below are written on 23/11/2026
-
 
 // Settings for the Premium connection (one row per store)
 model PremiumSettings {
-  shop           String  @id
-  encryptedToken String?
-  pricingRule    String  @default("markup") // "markup" or "margin"
-  pricingPercent Float   @default(40)
-  locationId     String?
-  templateSuffix String?
+  shop              String  @id
+  encryptedToken    String?
+  pricingRule       String  @default("markup") // "markup" or "margin"
+  pricingPercent    Float   @default(40)
+  locationId        String?
+  templateSuffix    String?
+  brandingReference String? // handle of the product whose branding Premium products copy (F2)
 }
 
 // One row per Premium style, e.g. 101CVC

@@ -18,6 +18,8 @@ import { PREMIUM_SKU_FIELD, productHandle } from "./premium-naming.js";
 import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
 import { pickTrendsChannels } from "./premium-channels.js";
 import { requirePremiumToken } from "./premium.server.js";
+import { pickCompanions } from "./premium-extras.js";
+import { DEFAULT_BRANDING_REFERENCE, fillExtras, readBrandingReference } from "./premium-extras.server.js";
 
 const MAX_VARIANTS_PER_PAGE = 250;
 export const MAX_STYLES_PER_RUN = 20; // per Import click (keeps each request short)
@@ -303,7 +305,12 @@ async function publishProduct(admin, productId, channels) {
   throwUserErrors("Could not add the product to its sales channels", data.publishablePublish.userErrors);
 }
 
-async function importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields, channels }) {
+async function importOneStyle(
+  admin,
+  shop,
+  styleRow,
+  { locationId, pricing, templateSuffix, themeFields, channels, reference, candidates },
+) {
   const variants = await prisma.premiumVariant.findMany({ where: { shop, style: styleRow.style } });
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
@@ -392,6 +399,26 @@ async function importOneStyle(admin, shop, styleRow, { locationId, pricing, temp
     }
   }
 
+  // F2: branding like AS Colour 5001 (copied from the reference product), size guide drawn from
+  // Premium's size chart, companion styles from the same category. Set on every import.
+  try {
+    const companionIds = pickCompanions(
+      { style: styleRow.style, category: styleRow.category, brand: styleRow.brand },
+      candidates ?? [],
+    );
+    const extras = await fillExtras(admin, {
+      productId: product.id,
+      style: styleRow.style,
+      title: productTitle(styleRow, raw),
+      raw,
+      reference,
+      companionIds,
+    });
+    if (extras.branding.startsWith("not copied")) notes.push(`branding ${extras.branding}`);
+  } catch (error) {
+    notes.push(`branding/size guide failed: ${error.message}`);
+  }
+
   // Sales channels like Trends — only for a product created just now.
   if (isCreate) {
     try {
@@ -475,6 +502,20 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const themeFields = await themeFieldsStatus(admin);
   // Read-only: the Trends channels (Online Store, Point of Sale, Shop) on this store
   const channels = await salesChannelsStatus(admin);
+  // Read-only: the product whose branding Premium products copy (default: AS Colour 5001)
+  let reference;
+  try {
+    reference = await readBrandingReference(admin, settings?.brandingReference || DEFAULT_BRANDING_REFERENCE);
+  } catch (error) {
+    reference = { found: false, fields: [], summary: `could not read the branding reference: ${error.message}` };
+  }
+  // Premium products already in Shopify, for companion styles (same category)
+  const candidates = (
+    await prisma.premiumStyle.findMany({
+      where: { shop, status: "IMPORTED", shopifyProductId: { not: null } },
+      select: { style: true, category: true, brand: true, shopifyProductId: true },
+    })
+  ).map((c) => ({ ...c, productId: c.shopifyProductId }));
 
   // At most MAX_STYLES_PER_RUN per click, so one request never runs for many minutes:
   // new (FETCHED) styles first, then imported ones whose last import is oldest.
@@ -487,7 +528,15 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const result = { created: 0, updated: 0, failed: 0, failedStyles: [], remaining: queue.length - styles.length };
   for (const styleRow of styles) {
     try {
-      const outcome = await importOneStyle(admin, shop, styleRow, { locationId, pricing, templateSuffix, themeFields, channels });
+      const outcome = await importOneStyle(admin, shop, styleRow, {
+        locationId,
+        pricing,
+        templateSuffix,
+        themeFields,
+        channels,
+        reference,
+        candidates,
+      });
       result[outcome]++;
     } catch (error) {
       // Keep the status (so it can be retried); show the reason in the Problem column.
