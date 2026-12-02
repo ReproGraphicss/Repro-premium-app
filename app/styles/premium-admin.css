@@ -2710,3 +2710,15 @@ body.pa-is-changing-page .pa-shell {
 .pa-modal--wide .pa-table-wrap {
   overflow-x: auto;
 }
+/* Bulk bar (ticked rows): wrap onto a 2nd line instead of squeezing the "Set status…"
+   dropdown down to just its arrow (seen in the admin at ~800px, 2 Dec 2026) */
+.pa-bulkbar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.pa-bulk-status-control .pa-status-select-shell {
+  grid-template-columns: minmax(112px, auto) 14px;
+}
+.pa-bulk-status-control select {
+  min-width: 112px;
+}
