@@ -146,6 +146,15 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   import recorded 102 updated; SKU search finds the run. 82 tests.
   **Windows:** `prisma generate` needs `shopify app dev` stopped (EPERM); until then the old client
   skips the item lists (runs still logged) and the Activity search falls back to messages only.
+- **Faster wake-up on Hostinger (2 Dec 2026), `server.mjs`:** Hostinger sleeps the app after 5 idle
+  minutes. (1) Requests that arrive while it starts now WAIT (up to 25 s, `STARTUP_WAIT_MS`)
+  instead of getting 503 "Application is starting" — no reload needed. (2) `prisma migrate deploy`
+  (~3 s) runs only when needed: after success a marker `.applied-migrations` (list of migration
+  folder names) is written next to the schema (`build/prisma-production/` on Hostinger, rebuilt
+  on every deploy); same list on the next wake-up → "migrations already applied (skipped the
+  check)". New deploy or new migration → check runs again. Marker is gitignored. Rehearsed
+  locally with a fake MySQL URL: no marker → migrate runs (request waited, then 503 on DB error,
+  no marker written); matching marker → skipped, 200; stale marker → runs. 82 tests.
 
 ## Safety rules — never break these
 
