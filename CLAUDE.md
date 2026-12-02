@@ -194,6 +194,10 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   at the bottom of the page. Added fixed backdrop like `.pa-log-modal-backdrop`; pop-up tables
   nowrap + sideways scroll on phones. Checked in admin after 65b4bc2: page switches < 1 s
   (Settings ~2 s), table columns fit with sideways scroll, badges not cut.
+  Bulk bar now wraps (dropdown was squeezed to its arrow at ~800px), commit f3cf145.
+  Checklist section 5 run in the admin (2 Dec): Details, Store status Draft↔Active, bulk Fetch /
+  Sync / Publish / Set status, Activity View N items + style search all pass. Left: a real
+  Remove of a throwaway style (needs a sheet upload). Hosted Settings markup is 59.91%.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
