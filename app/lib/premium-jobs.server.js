@@ -94,12 +94,24 @@ export async function runCatalogJob(
     select: { style: true, status: true, createdAt: true, importedAt: true },
   });
   const batch = pickCatalogBatch(styles, new Date(), limit);
-  if (!batch.length)
-    return {
-      ok: true,
-      message:
-        "Nothing to do: no new uploads and every product was refreshed in the last 24 h.",
-    };
+  if (!batch.length) {
+    const message =
+      "Nothing to do: no new uploads and every product was refreshed in the last 24 h.";
+    // Logged like Trends does (it logs every timer run), so Activity → Catalog shows the timer
+    // is alive even when there is no work.
+    const now = new Date();
+    await prisma.premiumSyncLog.create({
+      data: {
+        shop,
+        job: "catalog",
+        startedAt: now,
+        finishedAt: now,
+        checked: 0,
+        message,
+      },
+    });
+    return { ok: true, message };
+  }
 
   running.add(shop);
   const log = await prisma.premiumSyncLog.create({

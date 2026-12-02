@@ -2672,3 +2672,41 @@ body.pa-is-changing-page .pa-shell {
 @media (max-width: 600px) {
   .pa-setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
+
+/* Pop-ups on the Premium styles page (Details, Remove, Set status, Publish).
+   Fix 2 Dec 2026: this base rule was missing, so the pop-up opened at the very bottom of the
+   page instead of over it. Same look as the Activity pop-up (.pa-log-modal-backdrop). */
+.pa-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(17, 24, 22, 0.58);
+  box-sizing: border-box;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+.pa-modal-backdrop *,
+.pa-modal-backdrop *::before,
+.pa-modal-backdrop *::after {
+  box-sizing: border-box;
+}
+@media (max-width: 600px) {
+  .pa-modal-backdrop {
+    padding: 10px;
+  }
+}
+/* Phones: keep each cell on one line ("$17.51", "Size") and let the table scroll sideways */
+.pa-modal .pa-table th,
+.pa-modal .pa-table td {
+  white-space: nowrap;
+}
+.pa-modal .pa-table th,
+.pa-modal .pa-table td {
+  overflow-wrap: normal;
+}
+.pa-modal--wide .pa-table-wrap {
+  overflow-x: auto;
+}

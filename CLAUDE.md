@@ -189,6 +189,11 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   (`pa-pm__…`) on the styles page; s-badge is `display: contents`, so wrap it in
   `.pa-badge-keep` or it gets cut ("Cost + 4…"); 2 × 2 number cards on phones; Activity job tabs
   scroll on phones; Settings "Save settings" bar is sticky.
+- **Pop-up fix (2 Dec 2026, found in the real admin):** `.pa-modal-backdrop` (styles page
+  Details / Remove / Set status / Publish pop-ups) had NO base CSS since F5, so pop-ups opened
+  at the bottom of the page. Added fixed backdrop like `.pa-log-modal-backdrop`; pop-up tables
+  nowrap + sideways scroll on phones. Checked in admin after 65b4bc2: page switches < 1 s
+  (Settings ~2 s), table columns fit with sideways scroll, badges not cut.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
