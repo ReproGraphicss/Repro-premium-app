@@ -53,6 +53,8 @@ model PremiumSettings {
   locationId        String? @db.VarChar(255)
   templateSuffix    String? @db.VarChar(255)
   brandingReference String? @db.VarChar(255) // handle of the product whose branding Premium products copy (F2)
+  publicationIds    String? @db.Text // F4: ticked sales channels, JSON list of publication IDs (null = default)
+  shippingProfileId String? @db.VarChar(255) // F4: shipping profile products are moved into (null = leave as is)
 }
 
 // One row per Premium style, e.g. 101CVC
@@ -115,6 +117,7 @@ model PremiumSyncLog {
   updated    Int       @default(0)
   failed     Int       @default(0)
   message    String?   @db.Text
+  details    String?   @db.LongText // F6: JSON list of the items this run changed
 
   @@index([shop, startedAt]) // the Activity page lists runs newest first, per store
 }

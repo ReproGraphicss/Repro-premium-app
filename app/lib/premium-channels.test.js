@@ -54,3 +54,20 @@ test("other channels (e.g. Facebook, a B2B catalog) are never picked", () => {
   ];
   assert.deepEqual(pickTrendsChannels(pubs).found, []);
 });
+
+test("channel plan: default = the Trends three; saved choice wins; others are unpublished", async () => {
+  const { channelPlan } = await import("./premium-channels.js");
+  const pubs = [
+    { id: "p1", title: "Channel Catalog 237483524161 for Online Store", channels: [{ name: "Online Store", handle: "online_store" }] },
+    { id: "p2", title: null, channels: [{ name: "Point of Sale", handle: "pos" }] },
+    { id: "p3", title: "Shop", channels: [{ name: "Shop", handle: "shop-72" }] },
+    { id: "p4", title: "Google & YouTube", channels: [{ name: "Google & YouTube", handle: "google" }] },
+  ];
+  const def = channelPlan(pubs, null);
+  assert.deepEqual(def.publish, ["p1", "p2", "p3"]);
+  assert.deepEqual(def.unpublish, ["p4"]);
+  assert.deepEqual(def.all.map((a) => a.label), ["Online Store", "Point of Sale", "Shop", "Google & YouTube"]);
+  const saved = channelPlan(pubs, ["p1", "p4", "gone"]); // a deleted channel id is ignored
+  assert.deepEqual(saved.publish, ["p1", "p4"]);
+  assert.deepEqual(saved.unpublish, ["p2", "p3"]);
+});

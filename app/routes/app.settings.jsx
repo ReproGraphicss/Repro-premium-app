@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Form,
+  Link,
   useActionData,
   useLoaderData,
   useNavigation,
+  useSearchParams,
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -12,9 +14,12 @@ import { encryptSecret } from "../lib/crypto.server";
 import { resolvePremiumToken } from "../lib/premium-token.server";
 import { testPremiumToken } from "../lib/premium.server";
 import {
+  listProductTemplates,
+  listShippingProfiles,
   listStockLocations,
   salesChannelsStatus,
 } from "../lib/premium-import.server";
+import { channelPlan } from "../lib/premium-channels";
 import {
   DEV_SHOP,
   setupDevThemeFields,
@@ -31,6 +36,9 @@ import { runPremiumSync } from "../lib/premium-sync.server";
 const MAX_PERCENT = 1000;
 const TEMPLATE_PATTERN = /^[a-z0-9_-]*$/;
 const PRIMARY_LOCATION = "primary"; // dropdown value for "use the store's primary location"
+// Dropdown values can't be empty (Polaris then sends the option's text), so "no choice" values:
+const NO_PROFILE = "none"; // shipping: leave products in their current profile
+const DEFAULT_TEMPLATE = "default"; // template: the theme's default product template
 
 // Where the token comes from, in words. Never includes the token itself.
 function describeTokenSource(settings) {
@@ -84,9 +92,44 @@ export const loader = async ({ request }) => {
   } catch (error) {
     branding = { found: false, title: null, summary: error.message };
   }
+  // F4, like Trends: tick boxes for every channel (ticked = saved choice, else the Trends three)
+  let savedChannelIds = null;
+  try {
+    savedChannelIds = settings?.publicationIds
+      ? JSON.parse(settings.publicationIds)
+      : null;
+  } catch {
+    savedChannelIds = null;
+  }
+  const channelOptions = channelPlan(
+    channels.publications ?? [],
+    savedChannelIds,
+  );
+  // F4: shipping profiles and the live theme's product templates (need read_shipping /
+  // read_themes; until the new permissions are granted these show a note instead)
+  let shipping = { profiles: [], error: null };
+  try {
+    shipping.profiles = await listShippingProfiles(admin);
+  } catch (error) {
+    shipping = { profiles: [], error: error.message };
+  }
+  let templates = { themeName: "", templates: [""], error: null };
+  try {
+    templates = { ...(await listProductTemplates(admin)), error: null };
+  } catch (error) {
+    templates = { themeName: "", templates: [""], error: error.message };
+  }
 
   return {
     channels,
+    channelOptions: {
+      all: channelOptions.all,
+      ticked: channelOptions.publish,
+      saved: Array.isArray(savedChannelIds),
+    },
+    shipping,
+    shippingProfileId: settings?.shippingProfileId ?? "",
+    templates,
     brandingReference: settings?.brandingReference ?? "",
     branding,
     token: describeTokenSource(settings),
@@ -130,7 +173,11 @@ export const action = async ({ request }) => {
     } catch (error) {
       return { ok: false, message: `Not saved: ${error.message}` };
     }
-    return { ok: true, message: `Token saved (encrypted). ${test.message}` };
+    return {
+      ok: true,
+      intent: "saveToken",
+      message: `Token saved (encrypted). ${test.message}`,
+    };
   }
 
   if (intent === "testToken") {
@@ -143,7 +190,10 @@ export const action = async ({ request }) => {
     } catch (error) {
       return { ok: false, message: error.message };
     }
-    const test = await testPremiumToken(resolved.token);
+    const test = await testPremiumToken(
+      resolved.token,
+      String(form.get("testStyle") || "101CVC").trim(),
+    );
     const where = {
       settings: "saved token",
       env: ".env token",
@@ -212,9 +262,12 @@ export const action = async ({ request }) => {
       }
     }
 
-    const templateSuffix = String(form.get("templateSuffix") ?? "")
+    // F4: the template comes from a dropdown; DEFAULT_TEMPLATE = the theme's default template
+    const templateChoice = String(form.get("templateSuffix") ?? "")
       .trim()
       .toLowerCase();
+    const templateSuffix =
+      templateChoice === DEFAULT_TEMPLATE ? "" : templateChoice;
     if (!TEMPLATE_PATTERN.test(templateSuffix)) {
       return {
         ok: false,
@@ -235,6 +288,29 @@ export const action = async ({ request }) => {
       };
     }
 
+    // F4: ticked sales channels — only real channels of this store (like Trends)
+    const storeChannels = await salesChannelsStatus(admin);
+    const storeIds = new Set(storeChannels.publications.map((p) => p.id));
+    const publicationIds = form
+      .getAll("publicationIds")
+      .map(String)
+      .filter((id) => storeIds.has(id));
+
+    // F4: shipping profile — "none" = leave products where they are; else a real profile
+    const shippingChoice = String(form.get("shippingProfileId") ?? NO_PROFILE);
+    let shippingProfileId = null;
+    if (shippingChoice !== NO_PROFILE) {
+      const profiles = await listShippingProfiles(admin);
+      if (!profiles.some((p) => p.id === shippingChoice)) {
+        return {
+          ok: false,
+          message:
+            "That shipping profile doesn't exist any more. Pick another one.",
+        };
+      }
+      shippingProfileId = shippingChoice;
+    }
+
     const data = {
       pricingRule: "markup", // decided: sell price = cost + markup %
       pricingPercent: Math.round(percent * 100) / 100,
@@ -244,6 +320,8 @@ export const action = async ({ request }) => {
         brandingReference && brandingReference !== DEFAULT_BRANDING_REFERENCE
           ? brandingReference
           : null,
+      publicationIds: JSON.stringify(publicationIds),
+      shippingProfileId,
     };
     const before = await prisma.premiumSettings.findUnique({ where: { shop } });
     await prisma.premiumSettings.upsert({
@@ -282,26 +360,11 @@ export const action = async ({ request }) => {
   return { ok: false, message: "Unknown action." };
 };
 
-// ---------- The screen (Trends-style cards, each with a status badge) ----------
-
-// Listen to a Polaris field's typing. React 18 doesn't fire onChange on web components,
-// so we attach the browser's own "input"/"change" listeners instead.
-function useFieldValue(initial) {
-  const ref = useRef(null);
-  const [value, setValue] = useState(initial);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    const update = (e) => setValue(String(e.currentTarget.value ?? ""));
-    el.addEventListener("input", update);
-    el.addEventListener("change", update);
-    return () => {
-      el.removeEventListener("input", update);
-      el.removeEventListener("change", update);
-    };
-  }, []);
-  return [ref, value];
-}
+// ---------- The screen: F4b, the Trends Settings look ----------
+// Same layout as Trends' Settings: tabs, a hero, one "Store configuration" card with topic
+// cards (Connection, Pricing, Shopify destination, Availability, Product page) and a side rail
+// (Test connection, Sync guidance). Plain HTML inputs with Trends' CSS classes (pa- prefix),
+// like Trends, so React's onChange works normally (no web-component workarounds needed).
 
 const TOKEN_STATUS = {
   settings: { label: "Connected", tone: "success" },
@@ -310,16 +373,40 @@ const TOKEN_STATUS = {
   error: { label: "Token can't be read", tone: "critical" },
 };
 
+/* eslint-disable react/prop-types -- TopicCard is a small page-only component */
+function TopicCard({ eyebrow, title, text, badge, children, pair = false }) {
+  return (
+    <section className="pa-topic-card">
+      <div className="pa-topic-card__header">
+        <div>
+          <p className="pa-topic-card__eyebrow">{eyebrow}</p>
+          <h4>{title}</h4>
+          {text ? <p>{text}</p> : null}
+        </div>
+        {badge ? <s-badge tone={badge.tone}>{badge.label}</s-badge> : null}
+      </div>
+      <div
+        className={`pa-topic-card__body pa-form-grid${pair ? " pa-form-grid--settings-pair" : ""}`}
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
+/* eslint-enable react/prop-types */
+
 export default function SettingsPage() {
   const data = useLoaderData();
   const result = useActionData();
   const navigation = useNavigation();
+  const [searchParams] = useSearchParams();
+  const tab = searchParams.get("tab") === "theme" ? "theme" : "general";
   const busy = navigation.state === "submitting";
   const busyIntent = busy ? navigation.formData?.get("intent") : null;
 
   // Live price preview (browser only; the same maths the import uses)
-  const [percentRef, percent] = useFieldValue(String(data.pricingPercent));
-  const [costRef, exampleCost] = useFieldValue("7.30");
+  const [percent, setPercent] = useState(String(data.pricingPercent));
+  const [exampleCost, setExampleCost] = useState("7.30");
   let preview;
   try {
     preview = `$${calculatePrice(exampleCost, "markup", percent)}`;
@@ -327,397 +414,666 @@ export default function SettingsPage() {
     preview = "—";
   }
 
+  // Token field: hidden by default (eye button like Trends), emptied after a successful save
+  const [tokenValue, setTokenValue] = useState("");
+  const [tokenVisible, setTokenVisible] = useState(false);
+  useEffect(() => {
+    if (result?.ok && result.intent === "saveToken") setTokenValue("");
+  }, [result]);
+
   const token = TOKEN_STATUS[data.token.source];
+  const connected =
+    data.token.source === "settings" || data.token.source === "env";
   const chosenLocation = data.locations.find((l) => l.id === data.locationId);
   const locationName =
     chosenLocation?.name ?? `${data.primary?.name ?? "unknown"} (primary)`;
-  const channelsOk = !data.channels.error && data.channels.missing.length === 0;
+  const tickedChannels = data.channelOptions.all
+    .filter((c) => data.channelOptions.ticked.includes(c.id))
+    .map((c) => c.label);
+  const shippingName = data.shipping.error
+    ? "Permission needed"
+    : (data.shipping.profiles.find((p) => p.id === data.shippingProfileId)
+        ?.name ?? "Unchanged (General)");
+  const templateOptions = [
+    ...new Set([
+      ...data.templates.templates.filter(Boolean),
+      ...(data.templateSuffix ? [data.templateSuffix] : []),
+    ]),
+  ];
   const status = [
-    { area: "Connection", value: token.label, tone: token.tone },
+    { area: "Connection", value: token.label, ok: connected },
     {
       area: "Pricing",
       value: `Cost + ${data.pricingPercent}% markup`,
-      tone: "success",
+      ok: true,
     },
     {
       area: "Inventory",
       value: locationName,
-      tone: data.locationId && !chosenLocation ? "critical" : "success",
+      ok: !(data.locationId && !chosenLocation),
     },
     {
       area: "Product page",
       value: data.templateSuffix || "Default template",
-      tone: data.templateSuffix ? "success" : "warning",
+      ok: Boolean(data.templateSuffix),
     },
     {
       area: "Theme fields",
       value: data.themeFields.ready ? "Ready" : "Missing",
-      tone: data.themeFields.ready ? "success" : "warning",
+      ok: data.themeFields.ready,
     },
     {
       area: "Branding",
       value: data.branding.found
         ? `Like ${data.branding.title}`
         : "Reference not found",
-      tone: data.branding.found ? "success" : "warning",
+      ok: data.branding.found,
     },
     {
       area: "Sales channels",
-      value: data.channels.found.length
-        ? data.channels.found.map((c) => c.label).join(", ")
-        : "None found",
-      tone: channelsOk ? "success" : "warning",
+      value: tickedChannels.length ? tickedChannels.join(", ") : "None ticked",
+      ok: tickedChannels.length > 0 && !data.channels.error,
     },
+    { area: "Shipping", value: shippingName, ok: !data.shipping.error },
   ];
-  const ready = status.every((s) => s.tone === "success");
+  const ready = status.every((s) => s.ok);
 
   return (
     <s-page heading="Settings" inlineSize="large">
-      {result ? (
-        <s-banner tone={result.ok ? "success" : "critical"}>
-          {result.message}
-        </s-banner>
-      ) : null}
-
-      {/* Setup status, like the Trends app's settings overview */}
-      <s-section>
-        <s-stack
-          direction="inline"
-          justifyContent="space-between"
-          alignItems="center"
-          gap="base"
+      <div className="pa-shell">
+        <div
+          className="pa-settings-tabs"
+          role="tablist"
+          aria-label="Settings sections"
         >
-          <s-heading>Setup status</s-heading>
-          <s-badge tone={ready ? "success" : "warning"}>
-            {ready ? "Ready" : "Check the items marked"}
-          </s-badge>
-        </s-stack>
-        <s-grid
-          gridTemplateColumns="repeat(auto-fit, minmax(240px, 1fr))"
-          gap="base"
-        >
-          {status.map((s) => (
-            <s-box
-              key={s.area}
-              padding="base"
-              border="base"
-              borderRadius="base"
-            >
-              <s-stack gap="small-300">
-                <s-stack
-                  direction="inline"
-                  justifyContent="space-between"
-                  alignItems="center"
-                >
-                  <s-text color="subdued" type="strong">
-                    {s.area.toUpperCase()}
-                  </s-text>
-                  <s-badge tone={s.tone}>
-                    {s.tone === "success" ? "OK" : "Check"}
-                  </s-badge>
-                </s-stack>
-                <s-text>{s.value}</s-text>
-              </s-stack>
-            </s-box>
-          ))}
-        </s-grid>
-      </s-section>
-
-      {/* CONNECTION */}
-      <s-section>
-        <s-stack
-          direction="inline"
-          justifyContent="space-between"
-          alignItems="center"
-          gap="base"
-        >
-          <s-heading>Connection: Premium Apparel API</s-heading>
-          <s-badge tone={token.tone}>{token.label}</s-badge>
-        </s-stack>
-        <s-stack gap="base">
-          <s-paragraph>{data.token.label}</s-paragraph>
-          {data.token.problem ? (
-            <s-banner tone="critical">{data.token.problem}</s-banner>
-          ) : null}
-          <Form method="post" autoComplete="off">
-            <input type="hidden" name="intent" value="saveToken" />
-            <s-grid gridTemplateColumns="1fr auto" gap="base" alignItems="end">
-              <s-password-field
-                name="token"
-                label="New Premium token"
-                autocomplete="new-password"
-                details="Tested with Premium first (read-only), stored encrypted, never shown again."
-              />
-              <s-button
-                type="submit"
-                variant="primary"
-                disabled={busy}
-                loading={busyIntent === "saveToken"}
-              >
-                Save token
-              </s-button>
-            </s-grid>
-          </Form>
-          <s-stack direction="inline" gap="small-200">
-            <Form method="post">
-              <input type="hidden" name="intent" value="testToken" />
-              <s-button
-                type="submit"
-                disabled={busy}
-                loading={busyIntent === "testToken"}
-              >
-                Test connection
-              </s-button>
-            </Form>
-            {data.token.source === "settings" ||
-            data.token.source === "error" ? (
-              <Form method="post">
-                <input type="hidden" name="intent" value="removeToken" />
-                <s-button
-                  type="submit"
-                  tone="critical"
-                  disabled={busy}
-                  loading={busyIntent === "removeToken"}
-                >
-                  Remove saved token
-                </s-button>
-              </Form>
-            ) : null}
-          </s-stack>
-        </s-stack>
-      </s-section>
-
-      {/* PRICING + INVENTORY + PRODUCT PAGE share one Save button */}
-      <Form method="post">
-        <input type="hidden" name="intent" value="saveSettings" />
-        <s-stack gap="base">
-          <s-section>
-            <s-stack
-              direction="inline"
-              justifyContent="space-between"
-              alignItems="center"
-              gap="base"
-            >
-              <s-heading>Pricing</s-heading>
-              <s-badge tone="success">Cost + {data.pricingPercent}%</s-badge>
-            </s-stack>
-            <s-stack gap="base">
-              <s-paragraph color="subdued">
-                Sell price = Premium cost (ex GST) + markup %, rounded to cents.
-                Saving a new markup updates the price of every imported product
-                in Shopify straight away.
-              </s-paragraph>
-              <s-grid
-                gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))"
-                gap="base"
-                alignItems="end"
-              >
-                <s-number-field
-                  ref={percentRef}
-                  name="pricingPercent"
-                  label="Markup %"
-                  value={String(data.pricingPercent)}
-                  min={0}
-                  max={MAX_PERCENT}
-                  step={0.01}
-                  required
-                />
-                <s-number-field
-                  ref={costRef}
-                  label="Example cost (ex GST)"
-                  value="7.30"
-                  min={0.01}
-                  step={0.01}
-                />
-                <s-box padding="small" background="subdued" borderRadius="base">
-                  <s-stack gap="small-300">
-                    <s-text color="subdued">Sell price (ex GST)</s-text>
-                    <s-heading>{preview}</s-heading>
-                  </s-stack>
-                </s-box>
-              </s-grid>
-            </s-stack>
-          </s-section>
-
-          <s-section>
-            <s-stack
-              direction="inline"
-              justifyContent="space-between"
-              alignItems="center"
-              gap="base"
-            >
-              <s-heading>Inventory</s-heading>
-              <s-badge tone="success">Tracked · no overselling</s-badge>
-            </s-stack>
-            <s-stack gap="base">
-              <s-paragraph color="subdued">
-                Premium stock is kept at one of your existing locations, like
-                Trends products. The app never creates locations.
-              </s-paragraph>
-              <s-select
-                name="locationId"
-                label="Stock location"
-                value={data.locationId || PRIMARY_LOCATION}
-              >
-                <s-option value={PRIMARY_LOCATION}>
-                  Store&apos;s primary location (
-                  {data.primary?.name ?? "unknown"})
-                </s-option>
-                {data.locations.map((l) => (
-                  <s-option key={l.id} value={l.id}>
-                    {l.name}
-                  </s-option>
-                ))}
-              </s-select>
-            </s-stack>
-          </s-section>
-
-          <s-section>
-            <s-stack
-              direction="inline"
-              justifyContent="space-between"
-              alignItems="center"
-              gap="base"
-            >
-              <s-heading>Product page</s-heading>
-              <s-badge tone={data.templateSuffix ? "success" : "warning"}>
-                {data.templateSuffix
-                  ? `Template: ${data.templateSuffix}`
-                  : "Default template"}
-              </s-badge>
-            </s-stack>
-            <s-text-field
-              name="templateSuffix"
-              label="Theme template"
-              value={data.templateSuffix}
-              placeholder="tees-polos"
-              details="tees-polos = product.tees-polos.json, like the store's other tees and polos. Set on new products and on imported products without a template; a template staff chose is never changed. Empty = the theme's default."
-            />
-            <s-box paddingBlockStart="base">
-              <s-text-field
-                name="brandingReference"
-                label="Branding copied from (product handle)"
-                value={data.brandingReference}
-                placeholder={DEFAULT_BRANDING_REFERENCE}
-                details="Every Premium product gets this product's branding options (Print / Embroidery), its print and embroidery logo positions and its Shipping & Returns text, on every import. Empty = AS Colour Mens Staple T-Shirts (5001)."
-              />
-            </s-box>
-            <s-paragraph>
-              <s-badge tone={data.branding.found ? "success" : "warning"}>
-                {data.branding.found ? "Found" : "Check"}
-              </s-badge>{" "}
-              {data.branding.found
-                ? `${data.branding.title}: ${data.branding.summary}`
-                : data.branding.summary}
-            </s-paragraph>
-          </s-section>
-
-          <s-stack direction="inline" justifyContent="end">
-            <s-button
-              type="submit"
-              variant="primary"
-              disabled={busy}
-              loading={busyIntent === "saveSettings"}
-            >
-              Save settings
-            </s-button>
-          </s-stack>
-        </s-stack>
-      </Form>
-
-      {/* THEME FIELDS */}
-      <s-box paddingBlockStart="base">
-        <s-section>
-          <s-stack
-            direction="inline"
-            justifyContent="space-between"
-            alignItems="center"
-            gap="base"
+          <Link
+            to="/app/settings"
+            className={tab === "general" ? "is-active" : ""}
           >
-            <s-heading>Theme fields (tees-polos template)</s-heading>
-            <s-badge tone={data.themeFields.ready ? "success" : "warning"}>
-              {data.themeFields.ready ? "Ready" : "Missing"}
+            General
+          </Link>
+          <Link
+            to="/app/settings?tab=theme"
+            className={tab === "theme" ? "is-active" : ""}
+          >
+            Theme fields
+          </Link>
+        </div>
+
+        <div className="pa-hero">
+          <div className="pa-hero__content">
+            <p className="pa-eyebrow">Integration settings</p>
+            <h2>Control how Premium Apparel products reach Shopify</h2>
+            <p>
+              Manage the supplier connection, pricing, stock location, product
+              page and sales channels from one place.
+            </p>
+          </div>
+          <div className="pa-hero__meta">
+            {connected ? "● API connected" : "○ Setup required"}
+          </div>
+        </div>
+
+        {result ? (
+          <s-banner tone={result.ok ? "success" : "critical"}>
+            {result.message}
+          </s-banner>
+        ) : null}
+
+        {/* Setup status, one tile per area */}
+        <div className="pa-card">
+          <div className="pa-card__header">
+            <div>
+              <h3>Setup status</h3>
+              <p>Everything an import needs. Items marked Check need a look.</p>
+            </div>
+            <s-badge tone={ready ? "success" : "warning"}>
+              {ready ? "Ready" : "Check the items marked"}
             </s-badge>
-          </s-stack>
-          <s-stack gap="base">
-            <s-paragraph color="subdued">
-              On every import the app fills, from Premium&apos;s data:
-              Specifications (sizes, fabric, turnaround), the Size guide (drawn
-              from Premium&apos;s size chart) and Companion styles (same
-              category); the top line (weight + fabric), Short description
-              (features) and each colour&apos;s photos when they are still
-              empty. Branding options, print and embroidery
-              logo positions and Shipping &amp; Returns are copied from the
-              &quot;Branding copied from&quot; product above. Care instructions
-              come from the template itself.
-            </s-paragraph>
-            {data.themeFields.ready ? null : (
-              <s-banner tone="warning">
-                Not available in this store. Missing:{" "}
-                {data.themeFields.missing.join(", ")}.
+          </div>
+          <div className="pa-card__body">
+            <div className="pa-setup-grid">
+              {status.map((s) => (
+                <div className="pa-setup-tile" key={s.area}>
+                  <div className="pa-setup-tile__top">
+                    <span>{s.area}</span>
+                    <s-badge tone={s.ok ? "success" : "warning"}>
+                      {s.ok ? "OK" : "Check"}
+                    </s-badge>
+                  </div>
+                  <p>{s.value}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {tab === "general" ? (
+          <>
+            {!connected && (
+              <s-banner
+                tone="warning"
+                heading="Complete the Premium connection"
+              >
+                Save the Premium API token below, then test it with a style
+                code.
               </s-banner>
             )}
-            {data.isDevStore ? (
-              <Form method="post">
-                <input type="hidden" name="intent" value="setupThemeFields" />
-                <s-stack direction="inline" gap="base" alignItems="center">
-                  <s-button
-                    type="submit"
-                    disabled={busy}
-                    loading={busyIntent === "setupThemeFields"}
-                  >
-                    Set up theme fields (dev store)
-                  </s-button>
-                  <s-text color="subdued">
-                    Dev store only. Safe to click again: existing fields are
-                    left alone.
-                  </s-text>
-                </s-stack>
-              </Form>
-            ) : null}
-          </s-stack>
-        </s-section>
-      </s-box>
+            <div className="pa-split pa-split--settings">
+              <div className="pa-card pa-card--settings">
+                <div className="pa-card__header">
+                  <div>
+                    <h3>Store configuration</h3>
+                    <p>
+                      The settings used whenever Premium products are imported
+                      into Shopify and on every sync.
+                    </p>
+                  </div>
+                  <s-badge tone={token.tone}>{token.label}</s-badge>
+                </div>
+                <div className="pa-card__body">
+                  <div className="pa-settings-groups">
+                    {/* CONNECTION: its own small form (the token is saved on its own) */}
+                    <TopicCard
+                      eyebrow="Connection"
+                      title="Premium Apparel API token"
+                      text="Connects this store to Premium's catalogue, prices and stock (read-only)."
+                      badge={{
+                        tone: connected ? "success" : "warning",
+                        label: connected ? "Connected" : "Action required",
+                      }}
+                    >
+                      <Form method="post" autoComplete="off">
+                        <input type="hidden" name="intent" value="saveToken" />
+                        <label className="pa-field">
+                          Premium bearer token
+                          <span className="pa-secret-field">
+                            <input
+                              className="pa-input"
+                              name="token"
+                              type={tokenVisible ? "text" : "password"}
+                              autoComplete="new-password"
+                              value={tokenValue}
+                              onChange={(e) => setTokenValue(e.target.value)}
+                              placeholder={
+                                data.token.source === "settings"
+                                  ? "Saved securely: enter a new token to replace it"
+                                  : "Paste the API token"
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="pa-secret-toggle"
+                              aria-label={
+                                tokenVisible
+                                  ? "Hide API token"
+                                  : "Show API token"
+                              }
+                              onClick={() => setTokenVisible((v) => !v)}
+                            >
+                              <svg viewBox="0 0 20 20" aria-hidden="true">
+                                <path
+                                  d="M10 4C5.5 4 2.6 7.6 1.6 9.2a1.5 1.5 0 0 0 0 1.6C2.6 12.4 5.5 16 10 16s7.4-3.6 8.4-5.2a1.5 1.5 0 0 0 0-1.6C17.4 7.6 14.5 4 10 4Zm0 9.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"
+                                  fill="currentColor"
+                                />
+                                {tokenVisible ? (
+                                  <path
+                                    d="M3 2 18 17"
+                                    stroke="currentColor"
+                                    strokeWidth="1.8"
+                                  />
+                                ) : null}
+                              </svg>
+                            </button>
+                          </span>
+                          <span className="pa-secret-help">
+                            <span className="pa-secret-help__status">
+                              {data.token.source === "settings"
+                                ? "✓ Token securely saved"
+                                : data.token.source === "env"
+                                  ? "Using the .env token"
+                                  : "Token required"}
+                            </span>
+                            <small>
+                              {data.token.label} Tested with Premium first,
+                              stored encrypted, never shown again.
+                            </small>
+                          </span>
+                        </label>
+                        {data.token.problem ? (
+                          <s-banner tone="critical">
+                            {data.token.problem}
+                          </s-banner>
+                        ) : null}
+                        <div className="pa-settings-actions">
+                          <s-button
+                            type="submit"
+                            variant="primary"
+                            disabled={busy || !tokenValue.trim() || undefined}
+                            loading={busyIntent === "saveToken" || undefined}
+                          >
+                            Save token
+                          </s-button>
+                        </div>
+                      </Form>
+                      {data.token.source === "settings" ||
+                      data.token.source === "error" ? (
+                        <Form method="post">
+                          <input
+                            type="hidden"
+                            name="intent"
+                            value="removeToken"
+                          />
+                          <s-button
+                            type="submit"
+                            tone="critical"
+                            variant="tertiary"
+                            disabled={busy || undefined}
+                            loading={busyIntent === "removeToken" || undefined}
+                          >
+                            Remove saved token
+                          </s-button>
+                        </Form>
+                      ) : null}
+                    </TopicCard>
 
-      {/* SALES CHANNELS (read-only) */}
-      <s-section>
-        <s-stack
-          direction="inline"
-          justifyContent="space-between"
-          alignItems="center"
-          gap="base"
-        >
-          <s-heading>Sales channels (automatic, like Trends)</s-heading>
-          <s-badge tone={channelsOk ? "success" : "warning"}>
-            {channelsOk ? "All found" : "Check"}
-          </s-badge>
-        </s-stack>
-        <s-stack gap="small-200">
-          <s-stack direction="inline" gap="small-200">
-            {data.channels.found.map((c) => (
-              <s-badge key={c.label} tone="success">
-                {c.label}
+                    {/* Everything below is saved by one "Save settings" button */}
+                    <Form method="post" className="pa-settings-form">
+                      <input type="hidden" name="intent" value="saveSettings" />
+                      <div className="pa-settings-groups">
+                        <TopicCard
+                          eyebrow="Commercial rules"
+                          title="Pricing"
+                          text="Sell price = Premium cost (ex GST) + markup %, rounded to cents. Saving a new markup updates every imported product in Shopify straight away. Taxes are added by Shopify at checkout."
+                          badge={{
+                            tone: "success",
+                            label: `Cost + ${data.pricingPercent}%`,
+                          }}
+                        >
+                          <div className="pa-form-grid pa-form-grid--two">
+                            <label className="pa-field">
+                              Markup (%)
+                              <input
+                                className="pa-input"
+                                name="pricingPercent"
+                                type="number"
+                                min="0"
+                                max={MAX_PERCENT}
+                                step="0.01"
+                                required
+                                value={percent}
+                                onChange={(e) => setPercent(e.target.value)}
+                              />
+                              <small>Applied to every Premium SKU.</small>
+                            </label>
+                            <label className="pa-field">
+                              Example cost (NZD, ex GST)
+                              <input
+                                className="pa-input"
+                                type="number"
+                                min="0.01"
+                                step="0.01"
+                                value={exampleCost}
+                                onChange={(e) => setExampleCost(e.target.value)}
+                              />
+                              <small>Only for the preview, not saved.</small>
+                            </label>
+                          </div>
+                          <div className="pa-preview-box">
+                            <small>Sell price (ex GST)</small>
+                            <strong>{preview}</strong>
+                          </div>
+                        </TopicCard>
+
+                        <TopicCard
+                          eyebrow="Shopify destination"
+                          title="Inventory, template and shipping"
+                          text="Where stock is kept and how Premium products are set up in the storefront. Applied on every import, like Trends."
+                          pair
+                        >
+                          <label className="pa-field">
+                            Inventory location
+                            <select
+                              className="pa-input"
+                              name="locationId"
+                              defaultValue={data.locationId || PRIMARY_LOCATION}
+                            >
+                              <option value={PRIMARY_LOCATION}>
+                                Automatically use the primary location (
+                                {data.primary?.name ?? "unknown"})
+                              </option>
+                              {data.locations.map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  {l.name}
+                                </option>
+                              ))}
+                            </select>
+                            <small>
+                              Stock of every Premium size is kept here (tracked,
+                              no overselling). The app never creates locations.
+                            </small>
+                          </label>
+                          <label className="pa-field">
+                            Product template
+                            <select
+                              className="pa-input"
+                              name="templateSuffix"
+                              defaultValue={
+                                data.templateSuffix || DEFAULT_TEMPLATE
+                              }
+                            >
+                              <option value={DEFAULT_TEMPLATE}>
+                                Default product template
+                              </option>
+                              {templateOptions.map((t) => (
+                                <option key={t} value={t}>
+                                  product.{t}
+                                  {data.templates.templates.includes(t)
+                                    ? ""
+                                    : " (currently saved, not in the live theme)"}
+                                </option>
+                              ))}
+                            </select>
+                            <small>
+                              Templates from the published theme
+                              {data.templates.themeName
+                                ? ` (${data.templates.themeName})`
+                                : ""}
+                              . tees-polos = the tees and polos template.
+                              Applies to all existing and future Premium
+                              products.
+                            </small>
+                            {data.templates.error ? (
+                              <small className="pa-field__warn">
+                                Could not load templates: {data.templates.error}
+                              </small>
+                            ) : null}
+                          </label>
+                          {data.shipping.error ? (
+                            <div className="pa-field">
+                              <input
+                                type="hidden"
+                                name="shippingProfileId"
+                                value={data.shippingProfileId || NO_PROFILE}
+                              />
+                              <strong>Shipping profiles unavailable</strong>
+                              <small className="pa-field__warn">
+                                {data.shipping.error}. Shopify must grant the
+                                new shipping permission first. Your saved choice
+                                is kept.
+                              </small>
+                            </div>
+                          ) : (
+                            <label className="pa-field">
+                              Shipping profile
+                              <select
+                                className="pa-input"
+                                name="shippingProfileId"
+                                defaultValue={
+                                  data.shippingProfileId || NO_PROFILE
+                                }
+                              >
+                                <option value={NO_PROFILE}>
+                                  Do not manage shipping profile
+                                </option>
+                                {data.shipping.profiles.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                    {p.isDefault ? " (General)" : ""}
+                                  </option>
+                                ))}
+                              </select>
+                              <small>
+                                Every Premium product is moved into this profile
+                                on each import. &quot;Do not manage&quot; =
+                                products stay where they are (new ones:
+                                General).
+                              </small>
+                            </label>
+                          )}
+                          <label className="pa-field">
+                            Branding copied from (product handle)
+                            <input
+                              className="pa-input"
+                              name="brandingReference"
+                              defaultValue={data.brandingReference}
+                              placeholder={DEFAULT_BRANDING_REFERENCE}
+                            />
+                            <small>
+                              Branding options (Print / Embroidery), logo
+                              positions and Shipping &amp; Returns are copied
+                              from this product on every import. Empty = AS
+                              Colour Mens Staple T-Shirts (5001).
+                            </small>
+                            <small
+                              className={
+                                data.branding.found
+                                  ? undefined
+                                  : "pa-field__warn"
+                              }
+                            >
+                              {data.branding.found ? "✓ " : "⚠ "}
+                              {data.branding.found
+                                ? `${data.branding.title}: ${data.branding.summary}`
+                                : data.branding.summary}
+                            </small>
+                          </label>
+                        </TopicCard>
+
+                        <section className="pa-topic-card">
+                          <div className="pa-topic-card__header">
+                            <div>
+                              <p className="pa-topic-card__eyebrow">
+                                Availability
+                              </p>
+                              <h4>Sales channel publishing</h4>
+                              <p>
+                                Select the Shopify channels that receive every
+                                Premium product.
+                              </p>
+                            </div>
+                            <s-badge
+                              tone={
+                                tickedChannels.length ? "success" : "warning"
+                              }
+                            >
+                              {tickedChannels.length} ticked
+                            </s-badge>
+                          </div>
+                          <div className="pa-topic-card__body">
+                            <fieldset className="pa-field pa-market-fieldset">
+                              <legend>Sales channels</legend>
+                              <small>
+                                On every import each product is published to the
+                                ticked channels and removed from the unticked
+                                ones.
+                                {data.channelOptions.saved
+                                  ? ""
+                                  : " Not saved yet: Online Store, Point of Sale and Shop are ticked by default."}
+                              </small>
+                              {data.channels.error ? (
+                                <s-banner tone="warning">
+                                  Sales channels could not be loaded:{" "}
+                                  {data.channels.error}
+                                </s-banner>
+                              ) : data.channelOptions.all.length ? (
+                                <div className="pa-market-list">
+                                  {data.channelOptions.all.map((c) => (
+                                    <label
+                                      key={c.id}
+                                      className="pa-market-option"
+                                      aria-label={c.label}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        name="publicationIds"
+                                        value={c.id}
+                                        defaultChecked={data.channelOptions.ticked.includes(
+                                          c.id,
+                                        )}
+                                      />
+                                      <span>
+                                        <strong>{c.label}</strong>
+                                        <small>
+                                          Publication: {c.id.split("/").pop()}
+                                        </small>
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                              ) : (
+                                <small>
+                                  No Shopify sales channels were found.
+                                </small>
+                              )}
+                            </fieldset>
+                          </div>
+                        </section>
+                      </div>
+                      <div className="pa-settings-save">
+                        <s-button
+                          type="submit"
+                          variant="primary"
+                          disabled={busy || undefined}
+                          loading={busyIntent === "saveSettings" || undefined}
+                        >
+                          Save settings
+                        </s-button>
+                      </div>
+                    </Form>
+                  </div>
+                </div>
+              </div>
+
+              <aside className="pa-settings-rail">
+                <div className="pa-card">
+                  <div className="pa-card__header">
+                    <div>
+                      <h3>Test connection</h3>
+                      <p>Check the token with a real Premium style.</p>
+                    </div>
+                  </div>
+                  <div className="pa-card__body">
+                    <Form method="post">
+                      <input type="hidden" name="intent" value="testToken" />
+                      <div className="pa-form-grid">
+                        <label className="pa-field">
+                          Style code
+                          <input
+                            className="pa-input"
+                            name="testStyle"
+                            defaultValue="101CVC"
+                            maxLength={20}
+                          />
+                        </label>
+                        <s-button
+                          type="submit"
+                          disabled={busy || undefined}
+                          loading={busyIntent === "testToken" || undefined}
+                        >
+                          Test Premium API
+                        </s-button>
+                      </div>
+                    </Form>
+                  </div>
+                </div>
+                <div className="pa-card pa-guidance-card">
+                  <div className="pa-card__header">
+                    <div>
+                      <h3>Sync guidance</h3>
+                      <p>How these settings are applied.</p>
+                    </div>
+                  </div>
+                  <div className="pa-card__body">
+                    <div className="pa-guidance-item">
+                      <strong>Pricing calculation</strong>
+                      <p>
+                        Premium&apos;s account price (ex GST) + the markup above
+                        becomes the Shopify price. Price and stock are checked
+                        every 15 minutes.
+                      </p>
+                    </div>
+                    <div className="pa-guidance-item">
+                      <strong>Publishing status</strong>
+                      <p>
+                        Products Premium sells are Active. A style Premium
+                        removes is set to Draft (never deleted) and becomes
+                        Active again if Premium brings it back.
+                      </p>
+                    </div>
+                    <div className="pa-guidance-item">
+                      <strong>Daily refresh</strong>
+                      <p>
+                        Like Trends, title, description, photos, tags, template
+                        and channels are re-sent about once a day, so edits to
+                        those in Shopify are overwritten.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </>
+        ) : (
+          <div className="pa-card pa-card--settings">
+            <div className="pa-card__header">
+              <div>
+                <h3>Theme fields (tees-polos template)</h3>
+                <p>
+                  What the app fills on the product page, from Premium&apos;s
+                  data.
+                </p>
+              </div>
+              <s-badge tone={data.themeFields.ready ? "success" : "warning"}>
+                {data.themeFields.ready ? "Ready" : "Missing"}
               </s-badge>
-            ))}
-            {data.channels.missing.map((m) => (
-              <s-badge key={m} tone="warning">
-                {m}: not on this store
-              </s-badge>
-            ))}
-          </s-stack>
-          {data.channels.error ? (
-            <s-banner tone="critical">
-              Could not read channels: {data.channels.error}
-            </s-banner>
-          ) : null}
-          <s-paragraph color="subdued">
-            New products are added to these channels when they are first
-            imported and stay Draft until staff set them Active. Channel changes
-            made by staff are kept. Shipping uses the store&apos;s General
-            profile.
-          </s-paragraph>
-        </s-stack>
-      </s-section>
+            </div>
+            <div className="pa-card__body">
+              <div className="pa-guidance-item">
+                <strong>Filled on every import</strong>
+                <p>
+                  Specifications (sizes, fabric, turnaround), the Size guide
+                  (drawn from Premium&apos;s size chart), Companion styles (same
+                  category), the top line (weight + fabric), Short description
+                  (features) and each colour&apos;s photos.
+                </p>
+              </div>
+              <div className="pa-guidance-item">
+                <strong>Copied from the branding product</strong>
+                <p>
+                  Branding options, print and embroidery logo positions and
+                  Shipping &amp; Returns (General tab: &quot;Branding copied
+                  from&quot;). Care instructions come from the template itself.
+                </p>
+              </div>
+              {data.themeFields.ready ? null : (
+                <s-banner tone="warning">
+                  Not available in this store. Missing:{" "}
+                  {data.themeFields.missing.join(", ")}.
+                </s-banner>
+              )}
+              {data.isDevStore ? (
+                <Form method="post">
+                  <input type="hidden" name="intent" value="setupThemeFields" />
+                  <div className="pa-settings-actions">
+                    <s-button
+                      type="submit"
+                      disabled={busy || undefined}
+                      loading={busyIntent === "setupThemeFields" || undefined}
+                    >
+                      Set up theme fields (dev store)
+                    </s-button>
+                    <small>
+                      Dev store only. Safe to click again: existing fields are
+                      left alone.
+                    </small>
+                  </div>
+                </Form>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </div>
     </s-page>
   );
 }

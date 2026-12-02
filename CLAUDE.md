@@ -117,6 +117,35 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   the draft reference product; row left FAILED) in 24.9 s; second run "Nothing to do"; galleries
   still 2 hero photos each. 73 tests. **Farhan to change hPanel cron: sync `*/15`, add catalog
   `7,37` (commands in README).**
+- **F4 (2 Dec 2026), Settings like Trends:** F4a (tested on dev): sales-channel tick boxes
+  (`PremiumSettings.publicationIds`, publish ticked / unpublish unticked on every import),
+  shipping profile (`shippingProfileId`, `deliveryProfileUpdate`), template dropdown from the live
+  theme, style-code connection test; migration `20261202000000_premium_channels_shipping`; new
+  scopes `read_shipping, write_shipping, read_themes`. F4b (Claude alone, layout checked with sample
+  data, not yet in the real admin): Trends Settings look — tabs General / Theme fields, hero,
+  Setup status tiles, "Store configuration" topic cards (Connection, Pricing, Shopify destination,
+  Availability) with plain inputs (`pa-input`, React onChange works), side rail Test connection +
+  Sync guidance. Token field empties after a successful save. Loader/action unchanged.
+- **F5 (2 Dec 2026), styles page like Trends Products:** `premium-products.js` (+tests:
+  `parseStoreStatus`, `variantDetails`) and `premium-products.server.js`: `readProductStatuses`,
+  `setStylesStatus` (Active/Draft), `publishStylesToOnlineStore`, `removeStylesFromList` (SAFE:
+  product → DRAFT and kept, never deleted; DB rows removed; re-upload re-links by premium.style).
+  Page: metric cards, Trends table (#, product + SKU = style code, Updated, Pricing, Sync state,
+  Store status dropdown, Stock, Details pop-up per colour × size, Open / Remove), bulk bar (Fetch
+  details, Sync to Shopify, Publish Online Store, Set status, Remove), confirm pop-ups. Dev test
+  (runner): 102 Draft → Active, publish OK, throwaway ZZF5TEST removed with its SKUs. NOT built
+  (need Farhan): Trends' "delete from Shopify" (deletes records, rule 8) and per-product markup
+  (needs a DB column + pricing changes in import and sync).
+- **F6 (2 Dec 2026), Activity like Trends Sync Activity:** new column `PremiumSyncLog.details`
+  (JSON item list, max 500; migration `20261202010000_premium_log_details`, SQLite + MySQL
+  LongText). `premium-activity.js` (+tests: encode/parse, `syncDetails` old → new per SKU,
+  `styleDetails`), `saveLogDetails` never fails a run. Sync, fetch, import and catalog record items.
+  Page: job tabs with schedules, Refresh, latest-run cards, run history (Started, Job, Status,
+  Summary, Changes "View N items", Duration), search also finds SKUs/styles inside the item lists,
+  pop-up via `?run=<id>`. Dev test: Full check recorded `101CVC · A101CVC2BL-L2XL` stock 25 → 24;
+  import recorded 102 updated; SKU search finds the run. 82 tests.
+  **Windows:** `prisma generate` needs `shopify app dev` stopped (EPERM); until then the old client
+  skips the item lists (runs still logged) and the Activity search falls back to messages only.
 
 ## Safety rules — never break these
 

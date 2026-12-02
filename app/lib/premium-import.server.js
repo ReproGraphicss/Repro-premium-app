@@ -22,11 +22,18 @@ import {
 } from "./premium-product.js";
 import { galleryChanged } from "./premium-jobs.js";
 import { PREMIUM_SKU_FIELD, productHandle } from "./premium-naming.js";
-import { themeFieldsStatus, fillThemeFields } from "./premium-theme-fields.server.js";
-import { pickTrendsChannels } from "./premium-channels.js";
+import {
+  themeFieldsStatus,
+  fillThemeFields,
+} from "./premium-theme-fields.server.js";
+import { channelPlan, pickTrendsChannels } from "./premium-channels.js";
 import { requirePremiumToken } from "./premium.server.js";
 import { pickCompanions } from "./premium-extras.js";
-import { DEFAULT_BRANDING_REFERENCE, fillExtras, readBrandingReference } from "./premium-extras.server.js";
+import {
+  DEFAULT_BRANDING_REFERENCE,
+  fillExtras,
+  readBrandingReference,
+} from "./premium-extras.server.js";
 
 const MAX_VARIANTS_PER_PAGE = 250;
 export const MAX_STYLES_PER_RUN = 20; // per Import click (keeps each request short)
@@ -41,18 +48,24 @@ export async function gql(admin, query, variables = {}) {
     json = await response.json();
   } catch (error) {
     // The Shopify library throws on GraphQL errors; its message is in error.body or error.message
-    const details = error?.body?.errors?.graphQLErrors?.map((e) => e.message).join("; ");
+    const details = error?.body?.errors?.graphQLErrors
+      ?.map((e) => e.message)
+      .join("; ");
     throw new Error(`Shopify request failed: ${details || error.message}`);
   }
   if (json.errors?.length) {
-    throw new Error(`Shopify request failed: ${json.errors.map((e) => e.message).join("; ")}`);
+    throw new Error(
+      `Shopify request failed: ${json.errors.map((e) => e.message).join("; ")}`,
+    );
   }
   return json.data;
 }
 
 export function throwUserErrors(what, userErrors) {
   if (userErrors?.length) {
-    throw new Error(`${what}: ${userErrors.map((e) => `${(e.field || []).join(".")} ${e.message}`.trim()).join("; ")}`);
+    throw new Error(
+      `${what}: ${userErrors.map((e) => `${(e.field || []).join(".")} ${e.message}`.trim()).join("; ")}`,
+    );
   }
 }
 
@@ -70,7 +83,10 @@ export async function setProductsDraft(admin, productIds) {
       }`,
       { product: { id, status: "DRAFT" } },
     );
-    throwUserErrors("Could not set the product to Draft", data.productUpdate.userErrors);
+    throwUserErrors(
+      "Could not set the product to Draft",
+      data.productUpdate.userErrors,
+    );
   }
 }
 
@@ -87,7 +103,9 @@ export async function listStockLocations(admin) {
   );
   return {
     primary: data.primary,
-    locations: data.locations.nodes.filter((l) => l.isActive).map(({ id, name }) => ({ id, name })),
+    locations: data.locations.nodes
+      .filter((l) => l.isActive)
+      .map(({ id, name }) => ({ id, name })),
   };
 }
 
@@ -112,7 +130,9 @@ export async function resolveStockLocation(admin, chosenLocationId = null) {
     );
   }
   if (!location.isActive) {
-    throw new Error(`The stock location "${location.name}" is deactivated. Choose an active one in Settings.`);
+    throw new Error(
+      `The stock location "${location.name}" is deactivated. Choose an active one in Settings.`,
+    );
   }
   return location;
 }
@@ -158,14 +178,18 @@ export async function ensureStyleMetafieldDefinition(admin) {
     {
       definition: {
         name: "Premium style",
-        description: "Premium Apparel style code (set by the Repro Premium app – do not change)",
+        description:
+          "Premium Apparel style code (set by the Repro Premium app – do not change)",
         ...STYLE_METAFIELD,
         type: STYLE_METAFIELD_TYPE, // `id` = unique automatically
         ownerType: "PRODUCT",
       },
     },
   );
-  throwUserErrors("Could not create the premium.style metafield", created.metafieldDefinitionCreate.userErrors);
+  throwUserErrors(
+    "Could not create the premium.style metafield",
+    created.metafieldDefinitionCreate.userErrors,
+  );
   return created.metafieldDefinitionCreate.createdDefinition.id;
 }
 
@@ -208,7 +232,9 @@ async function findProductByStyle(admin, style, locationId) {
   const product = data.productByIdentifier;
   if (!product) return null;
   if (product.variants.pageInfo.hasNextPage) {
-    throw new Error(`Style ${style} has more than ${MAX_VARIANTS_PER_PAGE} variants in Shopify – not supported yet`);
+    throw new Error(
+      `Style ${style} has more than ${MAX_VARIANTS_PER_PAGE} variants in Shopify – not supported yet`,
+    );
   }
   return {
     id: product.id,
@@ -219,7 +245,9 @@ async function findProductByStyle(admin, style, locationId) {
       sku: v.premiumSku?.value || v.sku,
       inventoryItemId: v.inventoryItem?.id,
       // null = not stocked at the stock location yet
-      available: v.inventoryItem?.inventoryLevel ? (v.inventoryItem.inventoryLevel.quantities[0]?.quantity ?? 0) : null,
+      available: v.inventoryItem?.inventoryLevel
+        ? (v.inventoryItem.inventoryLevel.quantities[0]?.quantity ?? 0)
+        : null,
     })),
   };
 }
@@ -271,7 +299,10 @@ export async function setStock(admin, locationId, items) {
         },
       },
     );
-    throwUserErrors("Could not set stock", data.inventorySetQuantities.userErrors);
+    throwUserErrors(
+      "Could not set stock",
+      data.inventorySetQuantities.userErrors,
+    );
   }
 }
 
@@ -288,7 +319,10 @@ async function activateStock(admin, locationId, inventoryItemId, available) {
     }`,
     { inventoryItemId, locationId, available, key: randomUUID() },
   );
-  throwUserErrors("Could not start tracking stock", data.inventoryActivate.userErrors);
+  throwUserErrors(
+    "Could not start tracking stock",
+    data.inventoryActivate.userErrors,
+  );
 }
 
 // ---------- the main import ----------
@@ -310,33 +344,141 @@ export async function salesChannelsStatus(admin) {
   const publications = data.publications.nodes.map((p) => ({
     id: p.id,
     title: p.catalog?.title ?? null,
-    channels: (p.channels?.nodes ?? []).map((c) => ({ name: c.name, handle: c.handle, appHandle: c.app?.handle })),
+    channels: (p.channels?.nodes ?? []).map((c) => ({
+      name: c.name,
+      handle: c.handle,
+      appHandle: c.app?.handle,
+    })),
   }));
-  return pickTrendsChannels(publications);
+  return { ...pickTrendsChannels(publications), publications };
 }
 
-// Publishes a NEW product to the chosen channels. It stays DRAFT, so customers see nothing
-// until staff set it Active. Existing products are never re-published (staff choice kept).
-async function publishProduct(admin, productId, channels) {
-  if (!channels?.found?.length) return;
+// F4, like Trends: publish to the ticked channels, unpublish from the unticked ones.
+// plan = channelPlan(publications, savedIds) from premium-channels.js
+async function applyChannels(admin, productId, plan) {
+  for (const [mutation, ids] of [
+    ["publishablePublish", plan.publish],
+    ["publishableUnpublish", plan.unpublish],
+  ]) {
+    if (!ids.length) continue;
+    const data = await gql(
+      admin,
+      `#graphql
+      mutation PremiumChannels($id: ID!, $input: [PublicationInput!]!) {
+        ${mutation}(id: $id, input: $input) { userErrors { field message } }
+      }`,
+      { id: productId, input: ids.map((publicationId) => ({ publicationId })) },
+    );
+    throwUserErrors(
+      "Could not update the product's sales channels",
+      data[mutation].userErrors,
+    );
+  }
+}
+
+// F4: the store's shipping profiles, for the Settings dropdown (scope read_shipping)
+export async function listShippingProfiles(admin) {
   const data = await gql(
     admin,
     `#graphql
-    mutation PremiumPublish($id: ID!, $input: [PublicationInput!]!) {
-      publishablePublish(id: $id, input: $input) { userErrors { field message } }
+    query PremiumShippingProfiles {
+      deliveryProfiles(first: 50) { nodes { id name default } }
     }`,
-    { id: productId, input: channels.found.map((c) => ({ publicationId: c.publicationId })) },
   );
-  throwUserErrors("Could not add the product to its sales channels", data.publishablePublish.userErrors);
+  return data.deliveryProfiles.nodes.map((p) => ({
+    id: p.id,
+    name: p.name,
+    isDefault: p.default,
+  }));
+}
+
+// F4, like Trends' assignProductsToShippingProfile: moves these variants into the profile
+// (scope write_shipping). 250 per call, Shopify's limit.
+async function assignShippingProfile(admin, profileId, variantIds) {
+  for (let i = 0; i < variantIds.length; i += 250) {
+    const data = await gql(
+      admin,
+      `#graphql
+      mutation PremiumShippingProfile($id: ID!, $profile: DeliveryProfileInput!) {
+        deliveryProfileUpdate(id: $id, profile: $profile) { profile { id } userErrors { field message } }
+      }`,
+      {
+        id: profileId,
+        profile: { variantsToAssociate: variantIds.slice(i, i + 250) },
+      },
+    );
+    throwUserErrors(
+      "Could not move the product to its shipping profile",
+      data.deliveryProfileUpdate.userErrors,
+    );
+  }
+}
+
+// F4, like Trends' getProductTemplates: the product templates of the LIVE (main) theme, for the
+// Settings dropdown (scope read_themes). Returns { themeName, templates: ["", "tees-polos", …] }.
+export async function listProductTemplates(admin) {
+  const themes = await gql(
+    admin,
+    `#graphql
+    query PremiumMainTheme { themes(first: 1, roles: [MAIN]) { nodes { id name } } }`,
+  );
+  const theme = themes.themes.nodes[0];
+  if (!theme) return { themeName: "", templates: [""] };
+  const names = [];
+  let after = null;
+  for (let page = 0; page < 10; page++) {
+    const data = await gql(
+      admin,
+      `#graphql
+      query PremiumTemplates($id: ID!, $after: String) {
+        theme(id: $id) {
+          files(first: 50, after: $after, filenames: ["templates/product*"]) {
+            nodes { filename }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }`,
+      { id: theme.id, after },
+    );
+    const files = data.theme.files;
+    names.push(...files.nodes.map((f) => f.filename));
+    if (!files.pageInfo.hasNextPage) break;
+    after = files.pageInfo.endCursor;
+  }
+  const templates = [
+    ...new Set(
+      names
+        .map(
+          (f) =>
+            f.match(
+              /^templates\/product(?:\.([^/]+))?\.(?:json|liquid)$/i,
+            )?.[1] ?? null,
+        )
+        .filter((s) => s !== null),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+  if (!templates.includes("")) templates.unshift("");
+  return { themeName: theme.name, templates };
 }
 
 async function importOneStyle(
   admin,
   shop,
   styleRow,
-  { locationId, pricing, templateSuffix, themeFields, channels, reference, candidates },
+  {
+    locationId,
+    pricing,
+    templateSuffix,
+    themeFields,
+    channelsPlan,
+    shippingProfileId,
+    reference,
+    candidates,
+  },
 ) {
-  const variants = await prisma.premiumVariant.findMany({ where: { shop, style: styleRow.style } });
+  const variants = await prisma.premiumVariant.findMany({
+    where: { shop, style: styleRow.style },
+  });
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
   // productSet deletes any variant missing from the list we send. If Shopify has variants
@@ -346,7 +488,10 @@ async function importOneStyle(
     const ours = new Set(variants.map((v) => v.sku));
     const unknown = existing.variants.filter((v) => !v.sku || !ours.has(v.sku));
     if (unknown.length) {
-      const list = unknown.slice(0, 5).map((v) => v.sku || "(no SKU)").join(", ");
+      const list = unknown
+        .slice(0, 5)
+        .map((v) => v.sku || "(no SKU)")
+        .join(", ");
       throw new Error(
         `Shopify has ${unknown.length} variant(s) this app doesn't manage (${list}${unknown.length > 5 ? ", …" : ""}). ` +
           "Not updated, so nothing gets deleted. Remove those variants in Shopify, then import again.",
@@ -363,9 +508,15 @@ async function importOneStyle(
   }
 
   // Trust Shopify, not our saved IDs: if staff deleted the product, we create it again.
-  const variantIdsBySku = new Map((existing?.variants ?? []).filter((v) => v.sku).map((v) => [v.sku, v.id]));
+  const variantIdsBySku = new Map(
+    (existing?.variants ?? []).filter((v) => v.sku).map((v) => [v.sku, v.id]),
+  );
   const raw = styleRow.rawJson ? JSON.parse(styleRow.rawJson) : {};
-  const handle = await availableHandle(admin, productHandle(productTitle(styleRow, raw), styleRow.style), existing?.id);
+  const handle = await availableHandle(
+    admin,
+    productHandle(productTitle(styleRow, raw), styleRow.style),
+    existing?.id,
+  );
   const { input, isCreate, premiumSkuByOptions } = buildProductSetInput({
     style: { ...styleRow, shopifyProductId: existing?.id ?? null },
     variants: variants.map((v) => ({ ...v, shopifyVariantId: null })),
@@ -378,13 +529,20 @@ async function importOneStyle(
     handle,
   });
   // A product imported before a template was chosen gets it once; a template staff picked stays.
-  if (!isCreate && templateSuffix && !existing.templateSuffix) input.templateSuffix = templateSuffix;
+  // F4, like Trends: the Settings template is applied on every import (staff changes are replaced)
+  if (!isCreate && templateSuffix) input.templateSuffix = templateSuffix;
   // F3, like Trends' full refresh: the gallery follows Premium's photos. Sent ONLY when Premium's
   // photos differ from the product's gallery (otherwise Shopify would re-upload them every day).
   // productSet replaces the whole gallery, so a photo staff added by hand is replaced too.
   if (!isCreate) {
     const premiumPhotos = imageFiles(raw, styleRow);
-    if (premiumPhotos.length && galleryChanged(premiumPhotos.map((f) => f.originalSource), existing.galleryUrls)) {
+    if (
+      premiumPhotos.length &&
+      galleryChanged(
+        premiumPhotos.map((f) => f.originalSource),
+        existing.galleryUrls,
+      )
+    ) {
       input.files = premiumPhotos;
     }
   }
@@ -394,19 +552,27 @@ async function importOneStyle(
   // Every variant's SKU is the style code, so tell them apart by Colour + Size, then store
   // Premium's SKU in the hidden premium.sku field (the hourly sync and the next import use it).
   const premiumSkuOf = (v) => {
-    const option = (name) => v.selectedOptions?.find((o) => o.name === name)?.value ?? "";
-    return premiumSkuByOptions.get(`${option("Colour")}|${option("Size")}`) ?? null;
+    const option = (name) =>
+      v.selectedOptions?.find((o) => o.name === name)?.value ?? "";
+    return (
+      premiumSkuByOptions.get(`${option("Colour")}|${option("Size")}`) ?? null
+    );
   };
   const shopifyBySku = new Map();
   for (const v of product.variants.nodes) {
     const sku = premiumSkuOf(v);
     if (sku) shopifyBySku.set(sku, v);
   }
-  await setPremiumSkus(admin, [...shopifyBySku].map(([sku, v]) => ({ variantId: v.id, sku })));
+  await setPremiumSkus(
+    admin,
+    [...shopifyBySku].map(([sku, v]) => ({ variantId: v.id, sku })),
+  );
 
   // On update, bring stock in line with Premium (create already set it in productSet).
   if (!isCreate) {
-    const levelBySku = new Map(existing.variants.map((v) => [v.sku, v.available]));
+    const levelBySku = new Map(
+      existing.variants.map((v) => [v.sku, v.available]),
+    );
     const toSet = [];
     for (const v of variants) {
       const shopifyVariant = shopifyBySku.get(v.sku);
@@ -414,9 +580,17 @@ async function importOneStyle(
       const quantity = v.removed ? 0 : Math.max(0, v.stock || 0);
       const current = levelBySku.has(v.sku) ? levelBySku.get(v.sku) : null;
       if (current === null) {
-        await activateStock(admin, locationId, shopifyVariant.inventoryItem.id, quantity); // new variant or not stocked there yet
+        await activateStock(
+          admin,
+          locationId,
+          shopifyVariant.inventoryItem.id,
+          quantity,
+        ); // new variant or not stocked there yet
       } else if (current !== quantity) {
-        toSet.push({ inventoryItemId: shopifyVariant.inventoryItem.id, quantity });
+        toSet.push({
+          inventoryItemId: shopifyVariant.inventoryItem.id,
+          quantity,
+        });
       }
     }
     if (toSet.length) await setStock(admin, locationId, toSet);
@@ -443,7 +617,11 @@ async function importOneStyle(
   // Premium's size chart, companion styles from the same category. Set on every import.
   try {
     const companionIds = pickCompanions(
-      { style: styleRow.style, category: styleRow.category, brand: styleRow.brand },
+      {
+        style: styleRow.style,
+        category: styleRow.category,
+        brand: styleRow.brand,
+      },
       candidates ?? [],
     );
     const extras = await fillExtras(admin, {
@@ -454,27 +632,45 @@ async function importOneStyle(
       reference,
       companionIds,
     });
-    if (extras.branding.startsWith("not copied")) notes.push(`branding ${extras.branding}`);
+    if (extras.branding.startsWith("not copied"))
+      notes.push(`branding ${extras.branding}`);
   } catch (error) {
     notes.push(`branding/size guide failed: ${error.message}`);
   }
 
-  // Sales channels like Trends — only for a product created just now.
-  if (isCreate) {
+  // F4, like Trends: on every import, publish to the ticked channels and unpublish from the
+  // unticked ones (default until Settings are saved: Online Store, Point of Sale, Shop).
+  try {
+    await applyChannels(admin, product.id, channelsPlan);
+  } catch (error) {
+    notes.push(error.message);
+  }
+  // F4, like Trends: move every variant into the chosen shipping profile (none = leave as is)
+  if (shippingProfileId) {
     try {
-      await publishProduct(admin, product.id, channels);
-      if (channels?.missing?.length) notes.push(`channels not on this store: ${channels.missing.join(", ")}`);
+      await assignShippingProfile(
+        admin,
+        shippingProfileId,
+        product.variants.nodes.map((v) => v.id),
+      );
     } catch (error) {
       notes.push(error.message);
     }
   }
-  const themeNote = notes.length ? `Imported, but ${notes.join("; ")}`.slice(0, 1000) : null;
+  const themeNote = notes.length
+    ? `Imported, but ${notes.join("; ")}`.slice(0, 1000)
+    : null;
 
   // Save Shopify IDs so the hourly jobs can update stock/prices later.
   await prisma.$transaction([
     prisma.premiumStyle.update({
       where: { shop_style: { shop, style: styleRow.style } },
-      data: { status: "IMPORTED", shopifyProductId: product.id, importedAt: new Date(), lastError: themeNote },
+      data: {
+        status: "IMPORTED",
+        shopifyProductId: product.id,
+        importedAt: new Date(),
+        lastError: themeNote,
+      },
     }),
     ...variants
       .filter((v) => shopifyBySku.has(v.sku))
@@ -521,9 +717,18 @@ async function setPremiumSkus(admin, items) {
       mutation PremiumSetSkus($metafields: [MetafieldsSetInput!]!) {
         metafieldsSet(metafields: $metafields) { userErrors { field message } }
       }`,
-      { metafields: batch.map((it) => ({ ownerId: it.variantId, ...PREMIUM_SKU_FIELD, value: it.sku })) },
+      {
+        metafields: batch.map((it) => ({
+          ownerId: it.variantId,
+          ...PREMIUM_SKU_FIELD,
+          value: it.sku,
+        })),
+      },
     );
-    throwUserErrors("Could not save the Premium SKUs", data.metafieldsSet.userErrors);
+    throwUserErrors(
+      "Could not save the Premium SKUs",
+      data.metafieldsSet.userErrors,
+    );
   }
 }
 
@@ -531,41 +736,84 @@ async function setPremiumSkus(admin, items) {
 // Returns { created, updated, failed, failedStyles, remaining } (remaining = left for the next click).
 export async function importStylesToShopify(admin, shop, onlyStyles = null) {
   const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
-  const pricing = { rule: settings?.pricingRule, percent: settings?.pricingPercent };
+  const pricing = {
+    rule: settings?.pricingRule,
+    percent: settings?.pricingPercent,
+  };
   const templateSuffix = settings?.templateSuffix || null;
 
   // Checks before importing (cheap to re-check each run)
   await requirePremiumToken(shop); // no token = costs may be RRP incl. GST → don't touch Shopify
   await ensureStyleMetafieldDefinition(admin);
-  const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
+  const { id: locationId } = await resolveStockLocation(
+    admin,
+    settings?.locationId || null,
+  );
   // Read-only: does this store have the theme field definitions? (Live: yes. Dev: after setup.)
   const themeFields = await themeFieldsStatus(admin);
   // Read-only: the Trends channels (Online Store, Point of Sale, Shop) on this store
   const channels = await salesChannelsStatus(admin);
+  // F4: the ticked channels from Settings (null = not saved yet → the Trends three)
+  let savedChannelIds = null;
+  try {
+    savedChannelIds = settings?.publicationIds
+      ? JSON.parse(settings.publicationIds)
+      : null;
+  } catch {
+    savedChannelIds = null;
+  }
+  const channelsPlan = channelPlan(channels.publications, savedChannelIds);
+  const shippingProfileId = settings?.shippingProfileId || null;
   // Read-only: the product whose branding Premium products copy (default: AS Colour 5001)
   let reference;
   try {
-    reference = await readBrandingReference(admin, settings?.brandingReference || DEFAULT_BRANDING_REFERENCE);
+    reference = await readBrandingReference(
+      admin,
+      settings?.brandingReference || DEFAULT_BRANDING_REFERENCE,
+    );
   } catch (error) {
-    reference = { found: false, fields: [], summary: `could not read the branding reference: ${error.message}` };
+    reference = {
+      found: false,
+      fields: [],
+      summary: `could not read the branding reference: ${error.message}`,
+    };
   }
   // Premium products already in Shopify, for companion styles (same category)
   const candidates = (
     await prisma.premiumStyle.findMany({
       where: { shop, status: "IMPORTED", shopifyProductId: { not: null } },
-      select: { style: true, category: true, brand: true, shopifyProductId: true },
+      select: {
+        style: true,
+        category: true,
+        brand: true,
+        shopifyProductId: true,
+      },
     })
   ).map((c) => ({ ...c, productId: c.shopifyProductId }));
 
   // At most MAX_STYLES_PER_RUN per click, so one request never runs for many minutes:
   // new (FETCHED) styles first, then imported ones whose last import is oldest.
   const only = onlyStyles ? { style: { in: onlyStyles } } : {};
-  const fresh = await prisma.premiumStyle.findMany({ where: { shop, status: "FETCHED", ...only }, orderBy: { createdAt: "asc" } });
-  const again = await prisma.premiumStyle.findMany({ where: { shop, status: "IMPORTED", ...only }, orderBy: { importedAt: "asc" } });
+  const fresh = await prisma.premiumStyle.findMany({
+    where: { shop, status: "FETCHED", ...only },
+    orderBy: { createdAt: "asc" },
+  });
+  const again = await prisma.premiumStyle.findMany({
+    where: { shop, status: "IMPORTED", ...only },
+    orderBy: { importedAt: "asc" },
+  });
   const queue = [...fresh, ...again];
   const styles = queue.slice(0, MAX_STYLES_PER_RUN);
 
-  const result = { created: 0, updated: 0, failed: 0, failedStyles: [], remaining: queue.length - styles.length };
+  const result = {
+    created: 0,
+    updated: 0,
+    failed: 0,
+    failedStyles: [],
+    remaining: queue.length - styles.length,
+    items: [], // F6: [{ style, title, outcome }] for Activity
+    failedItems: [], // F6: [{ style, message }]
+  };
   for (const styleRow of styles) {
     try {
       const outcome = await importOneStyle(admin, shop, styleRow, {
@@ -573,11 +821,17 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
         pricing,
         templateSuffix,
         themeFields,
-        channels,
+        channelsPlan,
+        shippingProfileId,
         reference,
         candidates,
       });
       result[outcome]++;
+      result.items.push({
+        style: styleRow.style,
+        title: styleRow.title ? productTitle(styleRow) : undefined,
+        outcome,
+      });
     } catch (error) {
       // Keep the status (so it can be retried); show the reason in the Problem column.
       await prisma.premiumStyle.update({
@@ -586,6 +840,10 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
       });
       result.failed++;
       result.failedStyles.push(styleRow.style);
+      result.failedItems.push({
+        style: styleRow.style,
+        message: String(error.message).slice(0, 300),
+      });
     }
   }
   return result;

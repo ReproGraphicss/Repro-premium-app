@@ -94,7 +94,7 @@ Same Hostinger account as the Trends app, but its **own** sub-domain and databas
    embedded = true
 
    [access_scopes]
-   scopes = "write_products,write_inventory,read_locations,write_files,read_publications,write_publications,write_metaobjects,write_metaobject_definitions"
+   scopes = "write_products,write_inventory,read_locations,write_files,read_publications,write_publications,write_metaobjects,write_metaobject_definitions,read_shipping,write_shipping,read_themes"
 
    [webhooks]
    api_version = "2027-01"

@@ -44,6 +44,8 @@ model PremiumSettings {
   locationId        String?
   templateSuffix    String?
   brandingReference String? // handle of the product whose branding Premium products copy (F2)
+  publicationIds    String? // F4: ticked sales channels, JSON list of publication IDs (null = default)
+  shippingProfileId String? // F4: shipping profile products are moved into (null = leave as is)
 }
 
 // One row per Premium style, e.g. 101CVC
@@ -106,4 +108,5 @@ model PremiumSyncLog {
   updated    Int       @default(0)
   failed     Int       @default(0)
   message    String?
+  details    String? // F6: JSON list of the items this run changed (like Trends' detailsJson)
 }

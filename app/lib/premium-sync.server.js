@@ -9,9 +9,17 @@
 //      the same changes, which is safe: setting stock to 12 twice still gives 12)
 //   7. write a PremiumSyncLog row
 import prisma from "../db.server";
+import { saveLogDetails } from "./premium-activity.server.js";
+import { syncDetails } from "./premium-activity.js";
 import { requirePremiumToken, premiumGet } from "./premium.server";
-import { gql, throwUserErrors, setStock, resolveStockLocation } from "./premium-import.server";
+import {
+  gql,
+  throwUserErrors,
+  setStock,
+  resolveStockLocation,
+} from "./premium-import.server";
 import { planSync } from "./premium-sync.js";
+import { calculatePrice } from "./premium-pricing.js";
 import { STUCK_AFTER_MINUTES } from "./admin-format.js";
 
 const FEEDS = ["stock", "prices"];
@@ -29,10 +37,17 @@ async function updatePrices(admin, productId, items) {
     }`,
     {
       productId,
-      variants: items.map((p) => ({ id: p.variantId, price: p.price, inventoryItem: { cost: p.cost } })),
+      variants: items.map((p) => ({
+        id: p.variantId,
+        price: p.price,
+        inventoryItem: { cost: p.cost },
+      })),
     },
   );
-  throwUserErrors("Could not update prices", data.productVariantsBulkUpdate.userErrors);
+  throwUserErrors(
+    "Could not update prices",
+    data.productVariantsBulkUpdate.userErrors,
+  );
 }
 
 // Read-only: which of these Shopify product IDs no longer exist (deleted by staff)?
@@ -48,7 +63,9 @@ async function deletedInShopify(admin, productIds) {
       }`,
       { ids },
     );
-    const found = new Set((data.nodes ?? []).filter((n) => n?.id).map((n) => n.id));
+    const found = new Set(
+      (data.nodes ?? []).filter((n) => n?.id).map((n) => n.id),
+    );
     for (const id of ids) if (!found.has(id)) gone.add(id);
   }
   return gone;
@@ -69,8 +86,15 @@ async function markDeletedInShopify(shop, styles) {
 }
 
 async function readBookmarks(shop) {
-  const rows = await prisma.premiumWatermark.findMany({ where: { shop, feed: { in: FEEDS } } });
-  return Object.fromEntries(FEEDS.map((feed) => [feed, rows.find((r) => r.feed === feed)?.asOf || null]));
+  const rows = await prisma.premiumWatermark.findMany({
+    where: { shop, feed: { in: FEEDS } },
+  });
+  return Object.fromEntries(
+    FEEDS.map((feed) => [
+      feed,
+      rows.find((r) => r.feed === feed)?.asOf || null,
+    ]),
+  );
 }
 
 async function saveBookmarks(shop, asOfByFeed, error = null) {
@@ -129,7 +153,8 @@ async function syncRunningElsewhere(shop) {
     data: {
       finishedAt: new Date(),
       failed: 1,
-      message: "Stopped: this sync did not finish (the server probably restarted). The next sync repeats its changes.",
+      message:
+        "Stopped: this sync did not finish (the server probably restarted). The next sync repeats its changes.",
     },
   });
   const active = await prisma.premiumSyncLog.findFirst({
@@ -148,8 +173,15 @@ async function syncRunningElsewhere(shop) {
  * @param {boolean} [options.repriceAll] also resend every imported price (markup changed)
  * @returns {Promise<{ ok: boolean, message: string, summary?: object }>}
  */
-export async function runPremiumSync(admin, shop, { full = false, repriceAll = false } = {}) {
-  const busy = { ok: false, message: "A sync is already running for this store. Try again in a minute." };
+export async function runPremiumSync(
+  admin,
+  shop,
+  { full = false, repriceAll = false } = {},
+) {
+  const busy = {
+    ok: false,
+    message: "A sync is already running for this store. Try again in a minute.",
+  };
   if (running.has(shop)) return busy; // same server process
   running.add(shop);
 
@@ -173,33 +205,51 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
     });
     // Products deleted in Shopify would make every later sync fail, so skip them and mark
     // their style REMOVED (not re-created by Import; re-upload the style to bring it back).
-    const gone = await deletedInShopify(admin, imported.map((s) => s.shopifyProductId));
-    const removedStyles = imported.filter((s) => gone.has(s.shopifyProductId)).map((s) => s.style);
+    const gone = await deletedInShopify(
+      admin,
+      imported.map((s) => s.shopifyProductId),
+    );
+    const removedStyles = imported
+      .filter((s) => gone.has(s.shopifyProductId))
+      .map((s) => s.style);
     if (removedStyles.length) await markDeletedInShopify(shop, removedStyles);
     const styles = imported.filter((s) => !gone.has(s.shopifyProductId));
     if (!styles.length) {
       const message =
         "Nothing to sync: no imported products in Shopify." +
-        (removedStyles.length ? ` Deleted in Shopify, now skipped: ${removedStyles.join(", ")}.` : "");
-      await prisma.premiumSyncLog.update({ where: { id: log.id }, data: { finishedAt: new Date(), message } });
+        (removedStyles.length
+          ? ` Deleted in Shopify, now skipped: ${removedStyles.join(", ")}.`
+          : "");
+      await prisma.premiumSyncLog.update({
+        where: { id: log.id },
+        data: { finishedAt: new Date(), message },
+      });
       return { ok: true, message };
     }
 
-    const productByStyle = new Map(styles.map((s) => [s.style, s.shopifyProductId]));
+    const productByStyle = new Map(
+      styles.map((s) => [s.style, s.shopifyProductId]),
+    );
     const variants = (
-      await prisma.premiumVariant.findMany({ where: { shop, style: { in: [...productByStyle.keys()] } } })
+      await prisma.premiumVariant.findMany({
+        where: { shop, style: { in: [...productByStyle.keys()] } },
+      })
     ).map((v) => ({ ...v, shopifyProductId: productByStyle.get(v.style) }));
 
     // 1–2. Ask Premium what changed (read-only)
-    const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+    const settings = await prisma.premiumSettings.findUnique({
+      where: { shop },
+    });
     const { token } = await requirePremiumToken(shop); // never sync RRP prices as cost
     const bookmarks = await readBookmarks(shop);
-    const sinceFor = (feed) => encodeURIComponent(full || !bookmarks[feed] ? "1" : bookmarks[feed]);
+    const sinceFor = (feed) =>
+      encodeURIComponent(full || !bookmarks[feed] ? "1" : bookmarks[feed]);
     const [stockFeed, priceFeed] = await Promise.all([
       premiumGet(`/v1/stock?since=${sinceFor("stock")}`, { token }),
       premiumGet(`/v1/prices?since=${sinceFor("prices")}`, { token }),
     ]);
-    if (!stockFeed?.as_of || !priceFeed?.as_of) throw new Error("Premium's reply had no as_of bookmark");
+    if (!stockFeed?.as_of || !priceFeed?.as_of)
+      throw new Error("Premium's reply had no as_of bookmark");
 
     // 3. Plan
     const plan = planSync({
@@ -207,33 +257,49 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
       stockItems: stockFeed.items ?? [],
       priceItems: priceFeed.items ?? [],
       removed: [...(stockFeed.removed ?? []), ...(priceFeed.removed ?? [])],
-      pricing: { rule: settings?.pricingRule, percent: settings?.pricingPercent },
+      pricing: {
+        rule: settings?.pricingRule,
+        percent: settings?.pricingPercent,
+      },
       repriceAll,
       resendAll: full, // Full check: overwrite Shopify with Premium's numbers for every SKU
     });
 
     // 4. Shopify
     if (plan.stock.length) {
-      const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
+      const { id: locationId } = await resolveStockLocation(
+        admin,
+        settings?.locationId || null,
+      );
       await setStock(admin, locationId, plan.stock);
     }
     const pricesByProduct = new Map();
     for (const p of plan.prices) {
       if (!p.productId) continue;
-      if (!pricesByProduct.has(p.productId)) pricesByProduct.set(p.productId, []);
+      if (!pricesByProduct.has(p.productId))
+        pricesByProduct.set(p.productId, []);
       pricesByProduct.get(p.productId).push(p);
     }
-    for (const [productId, items] of pricesByProduct) await updatePrices(admin, productId, items);
+    for (const [productId, items] of pricesByProduct)
+      await updatePrices(admin, productId, items);
 
     // 5. Our database (only after Shopify accepted everything)
     if (plan.db.length) {
       await prisma.$transaction(
-        plan.db.map(({ sku, data }) => prisma.premiumVariant.update({ where: { shop_sku: { shop, sku } }, data })),
+        plan.db.map(({ sku, data }) =>
+          prisma.premiumVariant.update({
+            where: { shop_sku: { shop, sku } },
+            data,
+          }),
+        ),
       );
     }
 
     // 6. Bookmarks — only now, after full success
-    await saveBookmarks(shop, { stock: stockFeed.as_of, prices: priceFeed.as_of });
+    await saveBookmarks(shop, {
+      stock: stockFeed.as_of,
+      prices: priceFeed.as_of,
+    });
 
     // 7. Log
     const s = plan.summary;
@@ -241,7 +307,9 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
       `${s.checked} SKUs checked · ${s.stockChanged} stock changes · ${s.pricesChanged} price changes · ` +
       `${s.discontinued} discontinued` +
       (s.skipped ? ` · ${s.skipped} skipped (bad price from Premium)` : "") +
-      (removedStyles.length ? ` · deleted in Shopify, now skipped: ${removedStyles.join(", ")}` : "") +
+      (removedStyles.length
+        ? ` · deleted in Shopify, now skipped: ${removedStyles.join(", ")}`
+        : "") +
       (full
         ? ` (full check: stock re-sent for ${plan.stock.length} SKUs, prices for ${plan.prices.length})`
         : repriceAll
@@ -259,13 +327,51 @@ export async function runPremiumSync(admin, shop, { full = false, repriceAll = f
         message,
       },
     });
+    // F6: what changed per SKU (old → new), for Activity's "View items" (never fails the run)
+    const oldBySku = new Map(variants.map((v) => [v.sku, v]));
+    const priceOf = (cost) => {
+      try {
+        return calculatePrice(
+          cost,
+          settings?.pricingRule ?? undefined,
+          settings?.pricingPercent ?? undefined,
+        );
+      } catch {
+        return null;
+      }
+    };
+    await saveLogDetails(log.id, [
+      ...removedStyles.map((code) => ({
+        code,
+        action: "deleted_in_shopify",
+        status: "ok",
+        message:
+          "Product deleted in Shopify: no longer synced (upload the code again to bring it back)",
+      })),
+      ...syncDetails(plan.db, oldBySku, priceOf),
+    ]);
     // repriced / stockSent = how many prices and stock levels were actually sent to Shopify
-    return { ok: true, message, summary: { ...s, repriced: plan.prices.length, stockSent: plan.stock.length } };
+    return {
+      ok: true,
+      message,
+      summary: {
+        ...s,
+        repriced: plan.prices.length,
+        stockSent: plan.stock.length,
+      },
+    };
   } catch (error) {
     // Bookmarks stay where they were, so the next run retries the same changes.
     await saveBookmarks(shop, null, error.message).catch(() => {});
     await prisma.premiumSyncLog
-      .update({ where: { id: log.id }, data: { finishedAt: new Date(), failed: 1, message: `Sync failed: ${error.message}` } })
+      .update({
+        where: { id: log.id },
+        data: {
+          finishedAt: new Date(),
+          failed: 1,
+          message: `Sync failed: ${error.message}`,
+        },
+      })
       .catch(() => {});
     return { ok: false, message: `Sync failed: ${error.message}` };
   } finally {

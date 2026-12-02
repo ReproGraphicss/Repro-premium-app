@@ -1,0 +1,72 @@
+// Run with:  node --test app/lib/premium-products.test.js
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseStoreStatus, variantDetails } from "./premium-products.js";
+
+test("store status: only Active or Draft", () => {
+  assert.equal(parseStoreStatus("active"), "ACTIVE");
+  assert.equal(parseStoreStatus(" Draft "), "DRAFT");
+  assert.equal(parseStoreStatus("ARCHIVED"), null);
+  assert.equal(parseStoreStatus(""), null);
+  assert.equal(parseStoreStatus(undefined), null);
+});
+
+test("variant details: grouped by colour, sizes in order, price at the markup", () => {
+  const groups = variantDetails(
+    [
+      {
+        sku: "A-BL-L",
+        colour: "Black",
+        size: "L",
+        cost: "7.30",
+        stock: 5,
+        shopifyVariantId: "v1",
+      },
+      { sku: "A-BL-S", colour: "Black", size: "S", cost: "7.30", stock: 2 },
+      {
+        sku: "A-WH-XL",
+        colour: "White",
+        size: "XL",
+        cost: "7.30",
+        stock: 9,
+        removed: true,
+      },
+      { sku: "A-BL-2XL", colour: "Black", size: "2XL", cost: "8.00", stock: 1 },
+    ],
+    { rule: "markup", percent: 40 },
+  );
+  assert.deepEqual(
+    groups.map((g) => g.colour),
+    ["Black", "White"],
+  );
+  assert.deepEqual(
+    groups[0].sizes.map((s) => s.size),
+    ["S", "L", "2XL"],
+  );
+  assert.equal(groups[0].stock, 8);
+  assert.equal(groups[0].sizes[1].price, "10.22");
+  assert.equal(groups[0].sizes[1].linked, true);
+  assert.equal(groups[0].sizes[0].linked, false);
+  // a discontinued SKU counts as 0 stock
+  assert.equal(groups[1].stock, 0);
+  assert.equal(groups[1].sizes[0].removed, true);
+});
+
+test("variant details: women's size codes sort like the plain sizes", () => {
+  const groups = variantDetails([
+    { sku: "x3", colour: "Navy", size: "LXL", cost: "5" },
+    { sku: "x1", colour: "Navy", size: "LS", cost: "5" },
+    { sku: "x2", colour: "Navy", size: "LM", cost: "5" },
+  ]);
+  assert.deepEqual(
+    groups[0].sizes.map((s) => s.size),
+    ["LS", "LM", "LXL"],
+  );
+});
+
+test("variant details: a bad cost gives no price instead of an error", () => {
+  const [g] = variantDetails([
+    { sku: "z", colour: "Red", size: "M", cost: "0", stock: 1 },
+  ]);
+  assert.equal(g.sizes[0].price, null);
+});

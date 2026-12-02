@@ -5,7 +5,10 @@
 // SAFETY: this file only sends GET requests. Premium's write endpoints
 // (for example POST /v1/orders) place REAL orders, so premiumGet() refuses anything else.
 import prisma from "../db.server";
-import { resolvePremiumToken, tokenFingerprint } from "./premium-token.server.js";
+import {
+  resolvePremiumToken,
+  tokenFingerprint,
+} from "./premium-token.server.js";
 
 const BASE_URL = "https://api.premiumapparel.co.nz";
 const CATALOGUE_CACHE_MS = 5 * 60 * 1000; // keep the downloaded catalogue for 5 minutes
@@ -46,13 +49,21 @@ export async function requirePremiumToken(shop) {
 
 // Read-only check that Premium accepts a token (or works without one).
 // Returns { ok, message }. The message never contains the token.
-export async function testPremiumToken(token) {
+// F4, like Trends' "Test connection with a product code": staff may type any style code.
+export async function testPremiumToken(token, style = "101CVC") {
+  const code = /^[A-Z0-9][A-Z0-9-]{0,19}$/.test(String(style).toUpperCase())
+    ? String(style).toUpperCase()
+    : "101CVC";
   try {
-    const data = await premiumGet("/v1/prices?style=101CVC", { token });
+    const data = await premiumGet(
+      `/v1/prices?style=${encodeURIComponent(code)}`,
+      { token },
+    );
+    const count = data?.count ?? 0;
     return {
       ok: true,
       message: token
-        ? `Premium accepted the token (${data?.count ?? 0} prices returned for test style 101CVC).`
+        ? `Premium accepted the token (${count} prices returned for style ${code}${count ? "" : ": not in Premium's catalogue?"}).`
         : "Connected without a token: Premium returns public RRP prices (incl. GST).",
     };
   } catch (error) {
@@ -66,7 +77,9 @@ export async function testPremiumToken(token) {
 // Retries when Premium is busy (503 / other 5xx) or the network fails.
 export async function premiumGet(path, { method = "GET", token = null } = {}) {
   if (method !== "GET") {
-    throw new Error("Only GET requests to Premium are allowed (orders there are real).");
+    throw new Error(
+      "Only GET requests to Premium are allowed (orders there are real).",
+    );
   }
 
   const headers = { Accept: "application/json" };
@@ -94,7 +107,9 @@ export async function premiumGet(path, { method = "GET", token = null } = {}) {
       if (response.status < 500) break;
     } catch (error) {
       // Network error or our own timeout. Never include headers here (they hold the token).
-      lastError = new Error(`Could not reach Premium for ${path}: ${error.message}`);
+      lastError = new Error(
+        `Could not reach Premium for ${path}: ${error.message}`,
+      );
     }
   }
   throw lastError;
@@ -111,16 +126,20 @@ const catalogueCache = new Map(); // fingerprint → { at, byStyle }
 export async function getCatalogue({ token = null, fresh = false } = {}) {
   const key = tokenFingerprint(token);
   const cached = catalogueCache.get(key);
-  if (!fresh && cached && Date.now() - cached.at < CATALOGUE_CACHE_MS) return cached.byStyle;
+  if (!fresh && cached && Date.now() - cached.at < CATALOGUE_CACHE_MS)
+    return cached.byStyle;
 
   const data = await premiumGet("/v1/products", { token });
   if (!Array.isArray(data?.products)) {
-    throw new Error("Premium's catalogue reply did not contain a products list");
+    throw new Error(
+      "Premium's catalogue reply did not contain a products list",
+    );
   }
 
   const byStyle = new Map();
   for (const product of data.products) {
-    if (product?.style) byStyle.set(String(product.style).trim().toUpperCase(), product);
+    if (product?.style)
+      byStyle.set(String(product.style).trim().toUpperCase(), product);
   }
   catalogueCache.clear(); // only keep the latest token's catalogue in memory
   catalogueCache.set(key, { at: Date.now(), byStyle });
@@ -157,15 +176,26 @@ export function variantsFromStyle(product) {
 export async function fetchStylesFromPremium(shop, styles) {
   const { token } = await requirePremiumToken(shop); // never fetch RRP prices as cost
   const catalogue = await getCatalogue({ token });
-  const result = { fetched: 0, failed: 0, failedStyles: [], discontinued: [] };
+  const result = {
+    fetched: 0,
+    failed: 0,
+    failedStyles: [],
+    discontinued: [],
+    fetchedStyles: [],
+  };
 
   for (const rawStyle of styles) {
     const style = String(rawStyle).trim().toUpperCase();
     const product = catalogue.get(style);
 
     if (!product) {
-      const existing = await prisma.premiumStyle.findUnique({ where: { shop_style: { shop, style } } });
-      if (existing?.shopifyProductId && ["IMPORTED", "DISCONTINUED"].includes(existing.status)) {
+      const existing = await prisma.premiumStyle.findUnique({
+        where: { shop_style: { shop, style } },
+      });
+      if (
+        existing?.shopifyProductId &&
+        ["IMPORTED", "DISCONTINUED"].includes(existing.status)
+      ) {
         await prisma.premiumStyle.update({
           where: { id: existing.id },
           data: {
@@ -174,13 +204,24 @@ export async function fetchStylesFromPremium(shop, styles) {
             lastError: `Removed from Premium's catalogue (checked ${new Date().toISOString().slice(0, 10)}): set to Draft in Shopify. It becomes Active again if Premium brings it back.`,
           },
         });
-        result.discontinued.push({ style, productId: existing.shopifyProductId });
+        result.discontinued.push({
+          style,
+          productId: existing.shopifyProductId,
+        });
         continue;
       }
       await prisma.premiumStyle.upsert({
         where: { shop_style: { shop, style } },
-        create: { shop, style, status: "FAILED", lastError: "Style not found in Premium's catalogue" },
-        update: { status: "FAILED", lastError: "Style not found in Premium's catalogue" },
+        create: {
+          shop,
+          style,
+          status: "FAILED",
+          lastError: "Style not found in Premium's catalogue",
+        },
+        update: {
+          status: "FAILED",
+          lastError: "Style not found in Premium's catalogue",
+        },
       });
       result.failed++;
       result.failedStyles.push(style);
@@ -190,11 +231,17 @@ export async function fetchStylesFromPremium(shop, styles) {
     try {
       await saveStyle(shop, style, product);
       result.fetched++;
+      result.fetchedStyles.push(style); // F6: listed in Activity
     } catch (error) {
-      await prisma.premiumStyle.update({
-        where: { shop_style: { shop, style } },
-        data: { status: "FAILED", lastError: `Could not save: ${error.message}` },
-      }).catch(() => {});
+      await prisma.premiumStyle
+        .update({
+          where: { shop_style: { shop, style } },
+          data: {
+            status: "FAILED",
+            lastError: `Could not save: ${error.message}`,
+          },
+        })
+        .catch(() => {});
       result.failed++;
       result.failedStyles.push(style);
     }
@@ -235,7 +282,14 @@ async function saveStyle(shop, style, product) {
         where: { shop_sku: { shop, sku: v.sku } },
         create: { shop, style, ...v },
         // Keep shopifyVariantId / inventoryItemId: they link to the Shopify product.
-        update: { style, colour: v.colour, size: v.size, cost: v.cost, stock: v.stock, removed: false },
+        update: {
+          style,
+          colour: v.colour,
+          size: v.size,
+          cost: v.cost,
+          stock: v.stock,
+          removed: false,
+        },
       }),
     ),
     // SKUs we saved before that are no longer in the full catalogue: flag, never delete.

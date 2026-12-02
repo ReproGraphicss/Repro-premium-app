@@ -1,9 +1,12 @@
-import { useRef } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Form,
+  Link,
   useActionData,
   useLoaderData,
   useNavigation,
+  useSubmit,
 } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -14,9 +17,18 @@ import {
   setProductsDraft,
 } from "../lib/premium-import.server";
 import { runPremiumSync } from "../lib/premium-sync.server";
+import { saveLogDetails } from "../lib/premium-activity.server";
+import { styleDetails } from "../lib/premium-activity";
 import { calculatePrice } from "../lib/premium-pricing";
 import { productTitle } from "../lib/premium-product";
 import { nzDateTime, STATUS_BADGE, stylePhoto } from "../lib/admin-format";
+import { parseStoreStatus, variantDetails } from "../lib/premium-products";
+import {
+  publishStylesToOnlineStore,
+  readProductStatuses,
+  removeStylesFromList,
+  setStylesStatus,
+} from "../lib/premium-products.server";
 
 // Premium styles: the working page (like the Trends app's "Trends Products").
 //   number cards · Product management card (all actions) · filters · table (25 per page)
@@ -45,7 +57,7 @@ const STYLE_CODE = /^[A-Z0-9][A-Z0-9-]{0,19}$/;
 
 // ---------- LOADER = GET handler (filters come from the page address, like req.query) ----------
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 50);
@@ -93,7 +105,16 @@ export const loader = async ({ request }) => {
   const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
   const variants = await prisma.premiumVariant.findMany({
     where: { shop, style: { in: styles.map((s) => s.style) } },
-    select: { style: true, cost: true, stock: true, removed: true },
+    select: {
+      style: true,
+      sku: true,
+      colour: true,
+      size: true,
+      cost: true,
+      stock: true,
+      removed: true,
+      shopifyVariantId: true,
+    },
   });
   const byStyle = new Map();
   for (const v of variants) {
@@ -108,6 +129,21 @@ export const loader = async ({ request }) => {
     } catch {
       return null;
     }
+  };
+  // F5, like Trends' "Store status" column: each product's status in Shopify (read-only)
+  let storeStatus = new Map();
+  let storeStatusError = null;
+  try {
+    storeStatus = await readProductStatuses(
+      admin,
+      styles.map((s) => s.shopifyProductId),
+    );
+  } catch (error) {
+    storeStatusError = error.message;
+  }
+  const pricing = {
+    rule: settings?.pricingRule ?? "markup",
+    percent: settings?.pricingPercent ?? undefined,
   };
   const rows = styles.map((s) => {
     const list = byStyle.get(s.style) ?? [];
@@ -128,6 +164,14 @@ export const loader = async ({ request }) => {
       priceTo: prices.length ? Math.max(...prices) : null,
       updatedAt: s.updatedAt,
       shopifyProductId: s.shopifyProductId,
+      // null = not in Shopify; "MISSING" = linked but the product no longer exists
+      storeStatus: s.shopifyProductId
+        ? storeStatusError
+          ? null
+          : (storeStatus.get(s.shopifyProductId) ?? "MISSING")
+        : null,
+      // Details pop-up (admin only; cost never goes to the storefront)
+      details: variantDetails(list, pricing),
     };
   });
 
@@ -162,6 +206,8 @@ export const loader = async ({ request }) => {
     attention,
     allCount: groups.reduce((n, g) => n + g._count._all, 0),
     lastSync,
+    markup: settings?.pricingPercent ?? null,
+    storeStatusError,
   };
 };
 
@@ -190,6 +236,19 @@ export const action = async ({ request }) => {
     return intent === "fetchSelected"
       ? fetchAction(admin, shop, selected)
       : importAction(admin, shop, selected);
+  }
+  // F5, like Trends Products: store status, publish to Online Store, remove from the list
+  if (["storeStatus", "publishOnline", "remove"].includes(intent)) {
+    if (!selected.length)
+      return { ok: false, message: "Tick at least one style first." };
+    if (intent === "storeStatus") {
+      const status = parseStoreStatus(form.get("status"));
+      if (!status) return { ok: false, message: "Choose Active or Draft." };
+      return setStylesStatus(admin, shop, selected, status);
+    }
+    if (intent === "publishOnline")
+      return publishStylesToOnlineStore(admin, shop, selected);
+    return removeStylesFromList(admin, shop, selected);
   }
   if (intent === "sync") return runPremiumSync(admin, shop); // only what Premium changed
   if (intent === "fullSync") return runPremiumSync(admin, shop, { full: true }); // re-send everything
@@ -297,6 +356,14 @@ async function fetchAction(admin, shop, only = null) {
         message,
       },
     });
+    await saveLogDetails(
+      log.id,
+      styleDetails({
+        fetched: result.fetchedStyles,
+        discontinued: result.discontinued.map((d) => d.style),
+        failed: result.failedStyles,
+      }),
+    );
     return { ok: result.failed === 0, message };
   } catch (error) {
     await prisma.premiumSyncLog.update({
@@ -351,6 +418,10 @@ async function importAction(admin, shop, only = null) {
         message,
       },
     });
+    await saveLogDetails(
+      log.id,
+      styleDetails({ imported: result.items, failed: result.failedItems }),
+    );
     return { ok: result.failed === 0, message };
   } catch (error) {
     await prisma.premiumSyncLog.update({
@@ -368,21 +439,158 @@ async function importAction(admin, shop, only = null) {
 // "gid://shopify/Product/123" → opens the product in Shopify admin
 const adminProductUrl = (gid) =>
   `shopify://admin/products/${gid.split("/").pop()}`;
-const money = (n) => `$${n.toFixed(2)}`;
+const money = (n) => `$${Number(n).toFixed(2)}`;
 
-// ---------- The page ----------
+/* eslint-disable react/prop-types -- small page-only components (Trends' Modal pattern) */
+// Pop-up window like Trends' Modal (drawn over the page, closes on the backdrop or ×)
+function Modal({
+  title,
+  eyebrow = "Product operations",
+  onClose,
+  children,
+  wide = false,
+}) {
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div
+      className="pa-modal-backdrop"
+      role="presentation"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        className={`pa-modal${wide ? " pa-modal--wide" : " pa-modal--compact"}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="pa-modal-header">
+          <div>
+            <p className="pa-eyebrow">{eyebrow}</p>
+            <h2>{title}</h2>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </div>
+        <div className="pa-modal-body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// Variant details pop-up (like Trends' "Details"): colours × sizes with stock and prices
+function DetailsModal({ row, markup, onClose }) {
+  return (
+    <Modal
+      title={`${row.title ?? row.style} (${row.style})`}
+      eyebrow="Variant details"
+      onClose={onClose}
+      wide
+    >
+      <p className="pa-confirm-copy">
+        {row.variants} variants in {row.details.length} colour(s) · stock{" "}
+        {row.stock.toLocaleString("en-NZ")} · price = Premium cost (ex GST) +{" "}
+        {markup ?? "?"}% markup. Shopify SKU = {row.style}; the Premium SKU is
+        kept in a hidden field for syncing.
+      </p>
+      {row.details.map((g) => (
+        <div key={g.colour} className="pa-table-wrap">
+          <table className="pa-table">
+            <thead>
+              <tr>
+                <th>
+                  {g.colour} · {g.stock.toLocaleString("en-NZ")} in stock
+                </th>
+                <th>Premium SKU</th>
+                <th>Stock</th>
+                <th>Cost (ex GST)</th>
+                <th>Price (ex GST)</th>
+                <th>In Shopify</th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.sizes.map((v) => (
+                <tr key={v.sku}>
+                  <td>{v.size}</td>
+                  <td>
+                    <span className="pa-code">{v.sku}</span>
+                  </td>
+                  <td>{v.removed ? "Discontinued" : v.stock}</td>
+                  <td>{v.cost ? money(v.cost) : "—"}</td>
+                  <td>{v.price ? money(v.price) : "—"}</td>
+                  <td>{v.linked ? "✓" : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      <div className="pa-modal-actions">
+        <s-button onClick={onClose}>Close</s-button>
+      </div>
+    </Modal>
+  );
+}
+
+// Confirm pop-up for actions that change Shopify (like Trends' ConfirmModal)
+function ConfirmModal({ value, busy, onCancel, onConfirm }) {
+  return (
+    <Modal title={value.title} onClose={onCancel}>
+      <p className="pa-confirm-copy">{value.body}</p>
+      <div className="pa-modal-actions">
+        <s-button onClick={onCancel} disabled={busy || undefined}>
+          Cancel
+        </s-button>
+        <s-button
+          variant="primary"
+          tone={value.critical ? "critical" : undefined}
+          loading={busy || undefined}
+          onClick={onConfirm}
+        >
+          {value.confirmLabel}
+        </s-button>
+      </div>
+    </Modal>
+  );
+}
+/* eslint-enable react/prop-types */
+
+const STORE_BADGE = {
+  ACTIVE: { label: "Active", tone: "success" },
+  DRAFT: { label: "Draft", tone: "warning" },
+  ARCHIVED: { label: "Archived", tone: "neutral" },
+};
+
+// ---------- The page (F5: the Trends Products look) ----------
 export default function PremiumStylesPage() {
-  const { rows, filters, paging, counts, attention, allCount, lastSync } =
-    useLoaderData();
+  const data = useLoaderData();
+  const { rows, filters, paging, counts, attention, allCount, lastSync } = data;
   const result = useActionData();
   const navigation = useNavigation();
+  const submit = useSubmit();
   const busy = navigation.state === "submitting";
   const working = busy ? navigation.formData?.get("intent") : null;
-  const bulkForm = useRef(null);
-  const bulkIntent = useRef(null);
+  const workingStyles = busy
+    ? (navigation.formData?.getAll("styles") ?? [])
+    : [];
+
+  const [selected, setSelected] = useState([]);
+  const [confirm, setConfirm] = useState(null);
+  const [detailsRow, setDetailsRow] = useState(null);
+  // After an action finishes: close the pop-up; after a removal, forget the ticks
+  useEffect(() => {
+    if (navigation.state === "idle") setConfirm(null);
+  }, [navigation.state]);
+  useEffect(() => {
+    if (result?.ok) setSelected([]);
+  }, [result]);
 
   const importable = (counts.FETCHED ?? 0) + (counts.IMPORTED ?? 0);
   const imported = counts.IMPORTED ?? 0;
+  const pageStyles = rows.map((r) => r.style);
+  const allChecked =
+    pageStyles.length > 0 && pageStyles.every((s) => selected.includes(s));
   const pageLink = (page) => {
     const p = new URLSearchParams({
       q: filters.q,
@@ -392,11 +600,46 @@ export default function PremiumStylesPage() {
     });
     return `/app/upload?${p}`;
   };
-  // Bulk buttons: set which action, then submit the table form (it carries the ticked rows)
-  const submitBulk = (intent) => {
-    bulkIntent.current.value = intent;
-    bulkForm.current.requestSubmit();
+  // Send an action for some styles (like Trends' submit(intent, ids))
+  const send = (intent, styles, extra = {}) => {
+    const fd = new FormData();
+    fd.set("intent", intent);
+    for (const s of styles) fd.append("styles", s);
+    for (const [k, v] of Object.entries(extra)) fd.set(k, v);
+    submit(fd, { method: "post" });
   };
+  const askStatus = (styles, status) => {
+    if (!status) return;
+    setConfirm({
+      intent: "storeStatus",
+      styles,
+      extra: { status },
+      title: `Set ${styles.length} product(s) to ${status === "ACTIVE" ? "Active" : "Draft"}?`,
+      body:
+        status === "ACTIVE"
+          ? "The Shopify product(s) become visible on the ticked sales channels."
+          : "The Shopify product(s) are hidden from customers. Like Trends, the daily refresh makes them Active again while Premium still sells the style.",
+      confirmLabel: status === "ACTIVE" ? "Set Active" : "Set Draft",
+    });
+  };
+  const askRemove = (styles) =>
+    setConfirm({
+      intent: "remove",
+      styles,
+      critical: true,
+      title: `Remove ${styles.length} style(s) from the list?`,
+      body: "Their Shopify products are set to Draft and kept (never deleted); the app stops updating them. Upload the code again to bring a style back to the same product.",
+      confirmLabel: "Set to Draft + remove from list",
+    });
+  const askPublish = (styles) =>
+    setConfirm({
+      intent: "publishOnline",
+      styles,
+      title: `Publish ${styles.length} product(s) to the Online Store?`,
+      body: "Imported products are published to the Online Store sales channel. Draft products stay hidden until they are Active.",
+      confirmLabel: "Confirm publish",
+    });
+
   const actions = [
     { intent: "fetch", label: "Fetch from Premium", busyLabel: "Fetching…" },
     {
@@ -419,284 +662,451 @@ export default function PremiumStylesPage() {
       disabled: imported === 0,
     },
   ];
+  const metrics = [
+    ["Premium styles", allCount, "From all uploaded sheets", "info"],
+    [
+      "Ready to import",
+      counts.FETCHED ?? 0,
+      `${counts.PENDING ?? 0} still to fetch`,
+      "warning",
+    ],
+    ["In Shopify", imported, "Stock & prices every 15 min", "success"],
+    [
+      "Needs attention",
+      attention,
+      "Failed, deleted or with a problem",
+      attention ? "critical" : "success",
+    ],
+  ];
 
   return (
     <s-page heading="Premium styles" inlineSize="large">
-      {result ? (
-        <s-banner tone={result.ok ? "success" : "critical"}>
-          {result.message}
-        </s-banner>
-      ) : null}
+      <div className="pa-shell">
+        {result ? (
+          <s-banner tone={result.ok ? "success" : "critical"}>
+            {result.message}
+          </s-banner>
+        ) : null}
 
-      {/* Number cards */}
-      <s-grid
-        gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))"
-        gap="base"
-      >
-        {[
-          ["Premium styles", allCount, "From all uploaded sheets"],
-          [
-            "Ready to import",
-            counts.FETCHED ?? 0,
-            `${counts.PENDING ?? 0} still to fetch`,
-          ],
-          ["In Shopify", imported, "Stock & prices every 15 min"],
-          ["Needs attention", attention, "Failed, deleted or with a problem"],
-        ].map(([label, value, caption]) => (
-          <s-box
-            key={label}
-            padding="base"
-            background="base"
-            border="base"
-            borderRadius="base"
-          >
-            <s-stack gap="small-200">
-              <s-text color="subdued">{label}</s-text>
-              <s-heading fontSize="large-300">
-                {value.toLocaleString("en-NZ")}
-              </s-heading>
-              <s-text color="subdued">{caption}</s-text>
-            </s-stack>
-          </s-box>
-        ))}
-      </s-grid>
+        <section className="pa-metrics">
+          {metrics.map(([label, value, hint, tone]) => (
+            <div className="pa-metric" key={label}>
+              <div className="pa-metric__top">
+                <span>{label}</span>
+                <span className={`pa-metric__dot pa-metric__dot--${tone}`} />
+              </div>
+              <strong>{Number(value).toLocaleString("en-NZ")}</strong>
+              <small className="pa-dashboard-metric__hint">{hint}</small>
+            </div>
+          ))}
+        </section>
 
-      {/* Product management: every action in one place */}
-      <s-section heading="Product management">
-        <s-paragraph color="subdued">
-          Upload a sheet with a &quot;style&quot; column: every 30 minutes the
-          app fetches and imports new styles by itself (like Trends) and
-          refreshes each product daily; stock and prices update every 15
-          minutes. The buttons below do the same straight away.
-        </s-paragraph>
-        <s-stack gap="base">
-          <Form method="post" encType="multipart/form-data">
-            <input type="hidden" name="intent" value="upload" />
-            <s-stack direction="inline" gap="base" alignItems="center">
-              <input
-                type="file"
-                name="sheet"
-                accept=".xlsx,.csv,.txt"
-                required
-                aria-label="Sheet of style codes"
-              />
-              <s-button
-                type="submit"
-                disabled={busy}
-                loading={working === "upload"}
-              >
-                Upload sheet
-              </s-button>
-            </s-stack>
-          </Form>
-          <s-stack direction="inline" gap="small-200">
-            {actions.map((a) => (
-              <Form method="post" key={a.intent}>
-                <input type="hidden" name="intent" value={a.intent} />
+        {/* Product management: every action in one place */}
+        <div className="pa-card">
+          <div className="pa-card__header">
+            <div>
+              <h3>Product management</h3>
+              <p>
+                Upload a sheet with a &quot;style&quot; column. Every 30 minutes
+                the app fetches and imports new styles by itself (like Trends)
+                and refreshes each product daily; stock and prices update every
+                15 minutes. These buttons do the same straight away.
+              </p>
+            </div>
+          </div>
+          <div className="pa-card__body">
+            <Form method="post" encType="multipart/form-data">
+              <input type="hidden" name="intent" value="upload" />
+              <div className="pa-settings-actions">
+                <input
+                  type="file"
+                  name="sheet"
+                  accept=".xlsx,.csv,.txt"
+                  required
+                  aria-label="Sheet of style codes"
+                />
                 <s-button
                   type="submit"
-                  variant={a.variant}
-                  disabled={busy || a.disabled}
-                  loading={working === a.intent}
+                  disabled={busy || undefined}
+                  loading={working === "upload" || undefined}
                 >
-                  {working === a.intent ? a.busyLabel : a.label}
+                  Upload sheet
                 </s-button>
-              </Form>
-            ))}
-          </s-stack>
-          <s-text color="subdued">
-            Sync now = only Premium&apos;s changes (the hourly job does this).
-            Full check = re-send every stock level and price, e.g. after a hand
-            edit in Shopify. Last sync:{" "}
-            {lastSync
-              ? `${nzDateTime(lastSync.startedAt)} — ${lastSync.message ?? "still running…"}`
-              : "never"}
-          </s-text>
-        </s-stack>
-      </s-section>
-
-      {/* Filters + table */}
-      <s-section heading={`Styles (${paging.total.toLocaleString("en-NZ")})`}>
-        <Form method="get">
-          <s-grid
-            gridTemplateColumns="2fr 1fr 1fr auto"
-            gap="base"
-            alignItems="end"
-          >
-            <s-search-field
-              name="q"
-              label="Search"
-              value={filters.q}
-              placeholder="Style code or title"
-            />
-            <s-select name="status" label="Status" value={filters.status}>
-              {STATUS_FILTERS.map(([value, label]) => (
-                <s-option key={value} value={value}>
-                  {label}
-                </s-option>
+              </div>
+            </Form>
+            <div className="pa-settings-actions">
+              {actions.map((a) => (
+                <Form method="post" key={a.intent}>
+                  <input type="hidden" name="intent" value={a.intent} />
+                  <s-button
+                    type="submit"
+                    variant={a.variant}
+                    disabled={busy || a.disabled || undefined}
+                    loading={working === a.intent || undefined}
+                  >
+                    {working === a.intent ? a.busyLabel : a.label}
+                  </s-button>
+                </Form>
               ))}
-            </s-select>
-            <s-select name="sort" label="Order" value={filters.sort}>
-              {Object.entries(SORTS).map(([value, [label]]) => (
-                <s-option key={value} value={value}>
-                  {label}
-                </s-option>
-              ))}
-            </s-select>
-            <s-button type="submit">Apply filters</s-button>
-          </s-grid>
-        </Form>
+            </div>
+            <p className="pa-card__meta">
+              Sync now = only Premium&apos;s changes (the 15-minute job does
+              this). Full check = re-send every stock level and price, e.g.
+              after a hand edit in Shopify. Last sync:{" "}
+              {lastSync
+                ? `${nzDateTime(lastSync.startedAt)} — ${lastSync.message ?? "still running…"}`
+                : "never"}
+            </p>
+          </div>
+        </div>
 
-        {rows.length === 0 ? (
-          <s-box paddingBlock="large">
-            <s-paragraph color="subdued">
-              {allCount === 0
-                ? "No styles yet. Upload a sheet of Premium style codes to start."
-                : "No styles match these filters."}
-            </s-paragraph>
-          </s-box>
-        ) : (
-          <Form method="post" ref={bulkForm}>
-            <input
-              type="hidden"
-              name="intent"
-              ref={bulkIntent}
-              defaultValue=""
-            />
-            <s-box paddingBlock="base">
-              <s-stack direction="inline" gap="small-200" alignItems="center">
-                <s-text color="subdued">Ticked styles:</s-text>
+        {/* Styles table, like Trends Products */}
+        <div className="pa-card">
+          <div className="pa-card__header">
+            <div>
+              <h3>Styles ({paging.total.toLocaleString("en-NZ")})</h3>
+              <p>
+                Search by style code or title. Tick rows for bulk actions; the
+                Store status column changes the product in Shopify.
+              </p>
+            </div>
+          </div>
+          <div className="pa-card__body">
+            <Form method="get" className="pa-toolbar pa-toolbar--styles">
+              <input
+                className="pa-input"
+                type="search"
+                name="q"
+                defaultValue={filters.q}
+                placeholder="Style code or title"
+                aria-label="Search"
+              />
+              <select
+                className="pa-input"
+                name="status"
+                defaultValue={filters.status}
+                aria-label="Status"
+              >
+                {STATUS_FILTERS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="pa-input"
+                name="sort"
+                defaultValue={filters.sort}
+                aria-label="Order"
+              >
+                {Object.entries(SORTS).map(([value, [label]]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <s-button type="submit">Apply filters</s-button>
+            </Form>
+
+            {data.storeStatusError ? (
+              <s-banner tone="warning">
+                Shopify statuses could not be read: {data.storeStatusError}
+              </s-banner>
+            ) : null}
+
+            {selected.length > 0 && (
+              <div className="pa-bulkbar">
+                <strong>{selected.length} selected</strong>
                 <s-button
-                  disabled={busy}
-                  loading={working === "fetchSelected"}
-                  onClick={() => submitBulk("fetchSelected")}
+                  disabled={busy || undefined}
+                  loading={working === "fetchSelected" || undefined}
+                  onClick={() => send("fetchSelected", selected)}
                 >
-                  Fetch selected
+                  Fetch details
                 </s-button>
                 <s-button
-                  disabled={busy}
-                  loading={working === "importSelected"}
-                  onClick={() => submitBulk("importSelected")}
+                  disabled={busy || undefined}
+                  loading={working === "importSelected" || undefined}
+                  onClick={() => send("importSelected", selected)}
                 >
-                  Import selected
+                  Sync to Shopify
                 </s-button>
-              </s-stack>
-            </s-box>
-            <s-table>
-              <s-table-header-row>
-                <s-table-header>Select</s-table-header>
-                <s-table-header listSlot="primary">Product</s-table-header>
-                <s-table-header>Status</s-table-header>
-                <s-table-header format="currency">
-                  Price (ex GST)
-                </s-table-header>
-                <s-table-header format="numeric">Stock</s-table-header>
-                <s-table-header>Updated</s-table-header>
-                <s-table-header>Shopify</s-table-header>
-              </s-table-header-row>
-              <s-table-body>
-                {rows.map((r) => {
-                  const badge = STATUS_BADGE[r.status] ?? {
-                    label: r.status,
-                    tone: "neutral",
-                  };
-                  return (
-                    <s-table-row key={r.style}>
-                      <s-table-cell>
-                        <s-checkbox
-                          name="styles"
-                          value={r.style}
-                          accessibilityLabel={`Select ${r.style}`}
+                <s-button
+                  disabled={busy || undefined}
+                  onClick={() => askPublish(selected)}
+                >
+                  Publish Online Store
+                </s-button>
+                <label className="pa-bulk-status-control">
+                  <span>Store status</span>
+                  <span className="pa-status-select-shell">
+                    <select
+                      value=""
+                      disabled={busy}
+                      onChange={(e) => askStatus(selected, e.target.value)}
+                    >
+                      <option value="" disabled>
+                        Set status…
+                      </option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="DRAFT">Draft</option>
+                    </select>
+                  </span>
+                </label>
+                <s-button
+                  tone="critical"
+                  disabled={busy || undefined}
+                  onClick={() => askRemove(selected)}
+                >
+                  Remove
+                </s-button>
+                <s-button variant="tertiary" onClick={() => setSelected([])}>
+                  Clear
+                </s-button>
+              </div>
+            )}
+
+            {rows.length === 0 ? (
+              <div className="pa-empty">
+                {allCount === 0
+                  ? "No styles yet. Upload a sheet of Premium style codes to start."
+                  : "No styles match these filters."}
+              </div>
+            ) : (
+              <div className="pa-table-wrap">
+                <table className="pa-table pa-products-table">
+                  <colgroup>
+                    <col className="pa-col-select" />
+                    <col className="pa-col-count" />
+                    <col className="pa-col-product" />
+                    <col className="pa-col-updated" />
+                    <col className="pa-col-markup" />
+                    <col className="pa-col-status" />
+                    <col className="pa-col-shopify-status" />
+                    <col className="pa-col-sync" />
+                    <col className="pa-col-details" />
+                    <col className="pa-col-actions" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all styles on this page"
+                          checked={allChecked}
+                          onChange={() =>
+                            setSelected(
+                              allChecked
+                                ? selected.filter(
+                                    (s) => !pageStyles.includes(s),
+                                  )
+                                : [...new Set([...selected, ...pageStyles])],
+                            )
+                          }
                         />
-                      </s-table-cell>
-                      <s-table-cell>
-                        <s-stack
-                          direction="inline"
-                          gap="base"
-                          alignItems="center"
-                        >
-                          <s-thumbnail
-                            src={r.photo ?? undefined}
-                            alt={r.title ?? r.style}
-                            size="small"
-                          />
-                          <s-stack gap="small-300">
-                            <s-text type="strong">{r.title ?? r.style}</s-text>
-                            <s-text color="subdued">
-                              {r.style} · {r.variants} variants
-                              {r.discontinued
-                                ? ` (${r.discontinued} discontinued)`
-                                : ""}
-                            </s-text>
-                            {r.problem ? (
-                              <s-text tone="critical">{r.problem}</s-text>
+                      </th>
+                      <th>#</th>
+                      <th className="pa-heading-product">Product</th>
+                      <th className="pa-heading-updated">Updated</th>
+                      <th>Pricing (ex GST)</th>
+                      <th className="pa-heading-centered">Sync state</th>
+                      <th className="pa-heading-centered">Store status</th>
+                      <th>Stock</th>
+                      <th>Details</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r, index) => {
+                      const badge = STATUS_BADGE[r.status] ?? {
+                        label: r.status,
+                        tone: "neutral",
+                      };
+                      const rowBusy = workingStyles.includes(r.style);
+                      return (
+                        <tr key={r.style}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${r.style}`}
+                              checked={selected.includes(r.style)}
+                              onChange={(e) =>
+                                setSelected(
+                                  e.target.checked
+                                    ? [...new Set([...selected, r.style])]
+                                    : selected.filter((s) => s !== r.style),
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <span className="pa-row-count">
+                              {(paging.page - 1) * PAGE_SIZE + index + 1}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="pa-product">
+                              <span className="pa-thumb">
+                                {r.photo ? <img src={r.photo} alt="" /> : "—"}
+                              </span>
+                              <span className="pa-product__name">
+                                <strong className="pa-product__title">
+                                  {r.title ?? "Details not fetched"}
+                                </strong>
+                                <small className="pa-product__sub">
+                                  SKU: {r.style}
+                                  {r.variants
+                                    ? ` · ${r.variants} variants`
+                                    : ""}
+                                  {r.discontinued
+                                    ? ` (${r.discontinued} discontinued)`
+                                    : ""}
+                                </small>
+                              </span>
+                            </div>
+                          </td>
+                          <td className="pa-updated-cell">
+                            {nzDateTime(r.updatedAt)}
+                          </td>
+                          <td>
+                            {r.priceFrom == null
+                              ? "—"
+                              : r.priceFrom === r.priceTo
+                                ? money(r.priceFrom)
+                                : `${money(r.priceFrom)} – ${money(r.priceTo)}`}
+                            {r.priceFrom != null && data.markup != null ? (
+                              <small className="pa-product__sub">
+                                {" "}
+                                Markup {data.markup}% · Global
+                              </small>
                             ) : null}
-                          </s-stack>
-                        </s-stack>
-                      </s-table-cell>
-                      <s-table-cell>
-                        <s-badge tone={badge.tone}>{badge.label}</s-badge>
-                      </s-table-cell>
-                      <s-table-cell>
-                        {r.priceFrom == null
-                          ? "—"
-                          : r.priceFrom === r.priceTo
-                            ? money(r.priceFrom)
-                            : `${money(r.priceFrom)} – ${money(r.priceTo)}`}
-                      </s-table-cell>
-                      <s-table-cell>
-                        {r.variants ? r.stock.toLocaleString("en-NZ") : "—"}
-                      </s-table-cell>
-                      <s-table-cell>{nzDateTime(r.updatedAt)}</s-table-cell>
-                      <s-table-cell>
-                        {r.shopifyProductId ? (
-                          <s-link
-                            href={adminProductUrl(r.shopifyProductId)}
-                            target="_top"
-                          >
-                            Open
-                          </s-link>
-                        ) : (
-                          "—"
-                        )}
-                      </s-table-cell>
-                    </s-table-row>
-                  );
-                })}
-              </s-table-body>
-            </s-table>
-          </Form>
-        )}
+                          </td>
+                          <td className="pa-cell-centered">
+                            <div className="pa-sync-state-value">
+                              <s-badge tone={badge.tone}>{badge.label}</s-badge>
+                            </div>
+                            {r.problem ? (
+                              <small className="pa-error">{r.problem}</small>
+                            ) : null}
+                          </td>
+                          <td className="pa-cell-centered">
+                            {r.storeStatus === "MISSING" ? (
+                              <s-badge tone="critical">Deleted</s-badge>
+                            ) : r.storeStatus ? (
+                              <label className="pa-shopify-status-control">
+                                <span className="pa-status-select-shell">
+                                  <select
+                                    aria-label={`Shopify status for ${r.style}`}
+                                    className={`is-${r.storeStatus.toLowerCase()}`}
+                                    value={
+                                      ["ACTIVE", "DRAFT"].includes(
+                                        r.storeStatus,
+                                      )
+                                        ? r.storeStatus
+                                        : ""
+                                    }
+                                    disabled={busy}
+                                    onChange={(e) =>
+                                      askStatus([r.style], e.target.value)
+                                    }
+                                  >
+                                    <option value="" disabled>
+                                      {STORE_BADGE[r.storeStatus]?.label ?? "—"}
+                                    </option>
+                                    <option value="ACTIVE">Active</option>
+                                    <option value="DRAFT">Draft</option>
+                                  </select>
+                                  {rowBusy && working === "storeStatus" ? (
+                                    <span
+                                      className="pa-inline-spinner"
+                                      aria-label="Updating the Shopify status"
+                                    />
+                                  ) : null}
+                                </span>
+                              </label>
+                            ) : (
+                              <small className="pa-product__sub">
+                                Not in Shopify
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            {r.variants ? r.stock.toLocaleString("en-NZ") : "—"}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="pa-view-details-button"
+                              disabled={!r.variants}
+                              onClick={() => setDetailsRow(r)}
+                            >
+                              View
+                            </button>
+                          </td>
+                          <td>
+                            <div className="pa-row-actions">
+                              {r.shopifyProductId &&
+                              r.storeStatus !== "MISSING" ? (
+                                <a
+                                  className="pa-admin-product-link"
+                                  href={adminProductUrl(r.shopifyProductId)}
+                                  target="_top"
+                                  rel="noreferrer"
+                                  title="Open in Shopify"
+                                >
+                                  Open
+                                </a>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="pa-view-details-button pa-remove-button"
+                                title="Remove from the list (product set to Draft, kept)"
+                                disabled={busy}
+                                onClick={() => askRemove([r.style])}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-        <s-box paddingBlockStart="base">
-          <s-stack
-            direction="inline"
-            justifyContent="space-between"
-            alignItems="center"
-          >
-            <s-text color="subdued">
-              {paging.total.toLocaleString("en-NZ")} results
-            </s-text>
-            <s-stack direction="inline" gap="small-200" alignItems="center">
-              <s-button
-                disabled={paging.page <= 1}
-                href={pageLink(paging.page - 1)}
-              >
-                Previous
-              </s-button>
-              <s-text>
-                Page {paging.page} of {paging.pages}
-              </s-text>
-              <s-button
-                disabled={paging.page >= paging.pages}
-                href={pageLink(paging.page + 1)}
-              >
-                Next
-              </s-button>
-            </s-stack>
-          </s-stack>
-        </s-box>
-      </s-section>
+            <div className="pa-inline-pagination">
+              <small>{paging.total.toLocaleString("en-NZ")} results</small>
+              <span>
+                {paging.page > 1 ? (
+                  <Link to={pageLink(paging.page - 1)}>‹ Previous</Link>
+                ) : null}{" "}
+                Page {paging.page} of {paging.pages}{" "}
+                {paging.page < paging.pages ? (
+                  <Link to={pageLink(paging.page + 1)}>Next ›</Link>
+                ) : null}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {detailsRow ? (
+        <DetailsModal
+          row={detailsRow}
+          markup={data.markup}
+          onClose={() => setDetailsRow(null)}
+        />
+      ) : null}
+      {confirm ? (
+        <ConfirmModal
+          value={confirm}
+          busy={busy}
+          onCancel={() => !busy && setConfirm(null)}
+          onConfirm={() => send(confirm.intent, confirm.styles, confirm.extra)}
+        />
+      ) : null}
     </s-page>
   );
 }
