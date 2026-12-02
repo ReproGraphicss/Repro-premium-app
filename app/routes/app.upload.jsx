@@ -8,6 +8,7 @@ import {
   useNavigation,
   useSubmit,
 } from "react-router";
+import { useResultNotice } from "../lib/use-result-notice";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { readStyleSheet } from "../lib/sheet-import.server";
@@ -567,6 +568,7 @@ export default function PremiumStylesPage() {
   const data = useLoaderData();
   const { rows, filters, paging, counts, attention, allCount, lastSync } = data;
   const result = useActionData();
+  const resultRef = useResultNotice(result);
   const navigation = useNavigation();
   const submit = useSubmit();
   const busy = navigation.state === "submitting";
@@ -683,7 +685,7 @@ export default function PremiumStylesPage() {
     <s-page heading="Premium styles" inlineSize="large">
       <div className="pa-shell">
         {result ? (
-          <s-banner tone={result.ok ? "success" : "critical"}>
+          <s-banner ref={resultRef} tone={result.ok ? "success" : "critical"}>
             {result.message}
           </s-banner>
         ) : null}

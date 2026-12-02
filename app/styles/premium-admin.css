@@ -2440,3 +2440,30 @@
     justify-self: start;
   }
 }
+/* Test run 2 Dec 2026 fixes */
+/* (3) One column as wide as the screen: a long banner message wraps instead of making the
+   whole page wider than the screen (text was cut off on the right in narrow windows). */
+.pa-shell {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pa-shell > * {
+  min-width: 0;
+  max-width: 100%;
+}
+/* (2) Styles table: never squeeze the columns so far that the Store status dropdown shows only
+   "A". Below this width the table scrolls sideways inside its card instead. */
+.pa-table.pa-products-table {
+  min-width: 920px;
+}
+.pa-table-wrap:has(.pa-products-table) {
+  overflow-x: auto;
+}
+.pa-products-table .pa-col-product { width: 25%; }
+.pa-products-table .pa-col-shopify-status { width: 13%; }
+.pa-shopify-status-control .pa-status-select-shell {
+  grid-template-columns: 88px 14px;
+  min-width: 108px;
+}
+.pa-shopify-status-control select {
+  min-width: 88px;
+}

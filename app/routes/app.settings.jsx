@@ -7,6 +7,7 @@ import {
   useNavigation,
   useSearchParams,
 } from "react-router";
+import { useResultNotice } from "../lib/use-result-notice";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -398,6 +399,7 @@ function TopicCard({ eyebrow, title, text, badge, children, pair = false }) {
 export default function SettingsPage() {
   const data = useLoaderData();
   const result = useActionData();
+  const resultRef = useResultNotice(result);
   const navigation = useNavigation();
   const [searchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "theme" ? "theme" : "general";
@@ -515,7 +517,7 @@ export default function SettingsPage() {
         </div>
 
         {result ? (
-          <s-banner tone={result.ok ? "success" : "critical"}>
+          <s-banner ref={resultRef} tone={result.ok ? "success" : "critical"}>
             {result.message}
           </s-banner>
         ) : null}

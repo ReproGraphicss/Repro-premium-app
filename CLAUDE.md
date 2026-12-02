@@ -155,6 +155,16 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   check)". New deploy or new migration → check runs again. Marker is gitignored. Rehearsed
   locally with a fake MySQL URL: no marker → migrate runs (request waited, then 503 on DB error,
   no marker written); matching marker → skipped, 200; stale marker → runs. 82 tests.
+- **Go-live checklist test run (2 Dec 2026, Claude in the built-in browser, hosted app, dev
+  store):** sections 1, 3, 4 passed (20 boxes ticked in the checklist doc). 15-min sync timer
+  works; **catalog timer never ran → Farhan to add the hPanel cron `7,37` `?mode=catalog`.**
+  Browser notes: clicks only reach the app iframe at the pane's own size (no resize emulation);
+  admin `…myshopify.com/admin/<resource>.json` URLs give read-only JSON (products, variants,
+  inventory_items, metafields); the Shopify connector is signed in to the LIVE store — never
+  use it for dev checks. Fixed after the run: `app/lib/use-result-notice.js` (result banner
+  scrolled into view + App Bridge toast, used by styles + Settings pages); CSS: `.pa-shell`
+  single `minmax(0,1fr)` column (long banners wrap, no page overflow), styles table min-width
+  920px with sideways scroll inside its card, Store status dropdown fixed 88px.
 
 ## Safety rules — never break these
 
