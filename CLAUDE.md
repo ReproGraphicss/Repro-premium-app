@@ -165,6 +165,15 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   scrolled into view + App Bridge toast, used by styles + Settings pages); CSS: `.pa-shell`
   single `minmax(0,1fr)` column (long banners wrap, no page overflow), styles table min-width
   920px with sideways scroll inside its card, Store status dropdown fixed 88px.
+- **Companion fix (2 Dec 2026):** Import showed "metafields.N.value references non-existent
+  resource" on 102/1301 because 2004CVC had been deleted + re-created (new product ID) and the
+  others still pointed at the old ID; `metafieldsSet` then failed the whole batch (branding and
+  size guide too). Now `fillExtras` saves companions in their own call, only IDs that still
+  exist (`nodes(ids:)`), and the import refreshes its candidate list after each style.
+  101CVC has no companions by design (only singlet in its category). Colour photos: dev theme
+  JS = live JS, and live AS Colour variants also have no featured media (only
+  `custom.variant_images`), so the theme path is the same; Premium has 4 photos per colour
+  (theme: 1 big + 3 small), AS Colour has 2 (both big).
 
 ## Safety rules — never break these
 

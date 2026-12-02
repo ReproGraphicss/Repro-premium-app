@@ -634,6 +634,8 @@ async function importOneStyle(
     });
     if (extras.branding.startsWith("not copied"))
       notes.push(`branding ${extras.branding}`);
+    if (typeof extras.companions === "string")
+      notes.push(`companion styles ${extras.companions}`);
   } catch (error) {
     notes.push(`branding/size guide failed: ${error.message}`);
   }
@@ -827,6 +829,23 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
         candidates,
       });
       result[outcome]++;
+      // Keep the companion list current: a style created (or re-created after being deleted in
+      // Shopify) in this run is offered to the next styles with its NEW product ID.
+      const saved = await prisma.premiumStyle.findUnique({
+        where: { shop_style: { shop, style: styleRow.style } },
+        select: {
+          style: true,
+          category: true,
+          brand: true,
+          shopifyProductId: true,
+        },
+      });
+      if (saved?.shopifyProductId) {
+        const i = candidates.findIndex((c) => c.style === saved.style);
+        const entry = { ...saved, productId: saved.shopifyProductId };
+        if (i >= 0) candidates[i] = entry;
+        else candidates.push(entry);
+      }
       result.items.push({
         style: styleRow.style,
         title: styleRow.title ? productTitle(styleRow) : undefined,

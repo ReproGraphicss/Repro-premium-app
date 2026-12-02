@@ -296,17 +296,40 @@ export async function fillExtras(admin, { productId, style, title, raw, referenc
     result.sizeGuide = "set";
   }
 
-  if (companionIds.length) {
-    metafields.push({
-      ownerId: productId,
-      namespace: "custom",
-      key: "companion_styles",
-      type: "list.product_reference",
-      value: JSON.stringify(companionIds),
-    });
-    result.companions = companionIds.length;
-  }
-
   if (metafields.length) await setMetafields(admin, metafields);
+
+  // Companion styles are saved on their own, and only products that still exist: a product
+  // deleted in Shopify (test run 2 Dec 2026: 2004CVC deleted and re-created) made the whole save
+  // fail with "Value references non-existent resource", which also blocked branding/size guide.
+  try {
+    const existing = await existingProducts(admin, companionIds);
+    if (existing.length) {
+      await setMetafields(admin, [
+        {
+          ownerId: productId,
+          namespace: "custom",
+          key: "companion_styles",
+          type: "list.product_reference",
+          value: JSON.stringify(existing),
+        },
+      ]);
+      result.companions = existing.length;
+    }
+  } catch (error) {
+    result.companions = `not saved: ${error.message}`;
+  }
   return result;
+}
+
+// Only the product IDs that still exist in Shopify (deleted ones are dropped).
+async function existingProducts(admin, ids) {
+  if (!ids.length) return [];
+  const data = await gql(
+    admin,
+    `#graphql
+    query PremiumCompanionsExist($ids: [ID!]!) { nodes(ids: $ids) { ... on Product { id } } }`,
+    { ids },
+  );
+  const found = new Set((data.nodes ?? []).filter(Boolean).map((n) => n.id));
+  return ids.filter((id) => found.has(id));
 }
