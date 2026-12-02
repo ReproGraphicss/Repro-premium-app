@@ -174,6 +174,23 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   JS = live JS, and live AS Colour variants also have no featured media (only
   `custom.variant_images`), so the theme path is the same; Premium has 4 photos per colour
   (theme: 1 big + 3 small), AS Colour has 2 (both big).
+- **Swatch colours (2 Dec 2026):** the theme colours swatches from Theme settings → Color options →
+  "Color name and code map" (`settings.product_card_colour_map`, lines `Name:#hex`, exact name,
+  any case; unknown → grey `#d9d9d9`). Live list has 532 names; of Premium's 465 colour names 100
+  are in it. `docs/premium-colour-codes.docx` = paste block for the other 355 (codes measured
+  from the middle of Premium's first photo per colour, check by eye) + 10 without a photo.
+  Farhan adds them to the live theme himself (rule 1: Claude never writes live).
+- **UI polish + loading (2 Dec 2026):** checked every page at 1200 / 768 / 390 px (static
+  previews + headless Chrome; phone shots through a 390px iframe because headless Chrome has a
+  minimum window width). `app.jsx` `PageLoading`: thin bar at the top + App Bridge
+  `shopify.loading()` + old page faded while another page loads (before: no sign for seconds).
+  Home and Settings loaders now run their reads with `Promise.all` (Settings had 6 Shopify
+  calls one after another). CSS: no text under 11px; new upload box (`pa-file`) and action cards
+  (`pa-pm__…`) on the styles page; s-badge is `display: contents`, so wrap it in
+  `.pa-badge-keep` or it gets cut ("Cost + 4…"); 2 × 2 number cards on phones; Activity job tabs
+  scroll on phones; Settings "Save settings" bar is sticky.
+- **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
+  PremiumSyncLog row, job catalog, checked 0.
 
 ## Safety rules — never break these
 

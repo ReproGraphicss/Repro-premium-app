@@ -580,6 +580,7 @@ export default function PremiumStylesPage() {
   const [selected, setSelected] = useState([]);
   const [confirm, setConfirm] = useState(null);
   const [detailsRow, setDetailsRow] = useState(null);
+  const [fileName, setFileName] = useState("");
   // After an action finishes: close the pop-up; after a removal, forget the ticks
   useEffect(() => {
     if (navigation.state === "idle") setConfirm(null);
@@ -643,24 +644,32 @@ export default function PremiumStylesPage() {
     });
 
   const actions = [
-    { intent: "fetch", label: "Fetch from Premium", busyLabel: "Fetching…" },
+    {
+      intent: "fetch",
+      label: "Fetch from Premium",
+      busyLabel: "Fetching…",
+      hint: "Get colours, sizes, prices and stock",
+    },
     {
       intent: "import",
       variant: "primary",
       label: `Import to Shopify (${importable})`,
       busyLabel: "Importing… (can take a minute)",
+      hint: "Create or update the Shopify products",
       disabled: importable === 0,
     },
     {
       intent: "sync",
       label: "Sync now",
       busyLabel: "Syncing…",
+      hint: "Only Premium's latest changes",
       disabled: imported === 0,
     },
     {
       intent: "fullSync",
       label: "Full check",
       busyLabel: "Checking everything…",
+      hint: "Re-send every stock level and price",
       disabled: imported === 0,
     },
   ];
@@ -709,36 +718,55 @@ export default function PremiumStylesPage() {
             <div>
               <h3>Product management</h3>
               <p>
-                Upload a sheet with a &quot;style&quot; column. Every 30 minutes
-                the app fetches and imports new styles by itself (like Trends)
-                and refreshes each product daily; stock and prices update every
-                15 minutes. These buttons do the same straight away.
+                New uploads are fetched and imported by themselves every 30
+                minutes, and stock and prices update every 15 minutes. Use these
+                buttons to do it straight away.
               </p>
             </div>
           </div>
-          <div className="pa-card__body">
-            <Form method="post" encType="multipart/form-data">
+          <div className="pa-card__body pa-pm">
+            <Form
+              method="post"
+              encType="multipart/form-data"
+              className="pa-pm__upload"
+            >
               <input type="hidden" name="intent" value="upload" />
-              <div className="pa-settings-actions">
+              <label className="pa-file">
+                <span className="pa-file__icon" aria-hidden="true">
+                  ↑
+                </span>
+                <span className="pa-file__text">
+                  <strong>{fileName || "Choose a sheet"}</strong>
+                  <small>
+                    {fileName
+                      ? "Ready to upload"
+                      : '.xlsx or .csv with a "style" column'}
+                  </small>
+                </span>
                 <input
+                  className="pa-file__input"
                   type="file"
                   name="sheet"
                   accept=".xlsx,.csv,.txt"
                   required
                   aria-label="Sheet of style codes"
+                  onChange={(e) =>
+                    setFileName(e.currentTarget.files?.[0]?.name ?? "")
+                  }
                 />
-                <s-button
-                  type="submit"
-                  disabled={busy || undefined}
-                  loading={working === "upload" || undefined}
-                >
-                  Upload sheet
-                </s-button>
-              </div>
+              </label>
+              <s-button
+                type="submit"
+                variant="primary"
+                disabled={busy || !fileName || undefined}
+                loading={working === "upload" || undefined}
+              >
+                Upload sheet
+              </s-button>
             </Form>
-            <div className="pa-settings-actions">
+            <div className="pa-pm__actions">
               {actions.map((a) => (
-                <Form method="post" key={a.intent}>
+                <Form method="post" key={a.intent} className="pa-pm__action">
                   <input type="hidden" name="intent" value={a.intent} />
                   <s-button
                     type="submit"
@@ -748,13 +776,12 @@ export default function PremiumStylesPage() {
                   >
                     {working === a.intent ? a.busyLabel : a.label}
                   </s-button>
+                  <small>{a.hint}</small>
                 </Form>
               ))}
             </div>
             <p className="pa-card__meta">
-              Sync now = only Premium&apos;s changes (the 15-minute job does
-              this). Full check = re-send every stock level and price, e.g.
-              after a hand edit in Shopify. Last sync:{" "}
+              Last sync:{" "}
               {lastSync
                 ? `${nzDateTime(lastSync.startedAt)} — ${lastSync.message ?? "still running…"}`
                 : "never"}
@@ -985,7 +1012,11 @@ export default function PremiumStylesPage() {
                           </td>
                           <td className="pa-cell-centered">
                             <div className="pa-sync-state-value">
-                              <s-badge tone={badge.tone}>{badge.label}</s-badge>
+                              <span className="pa-badge-keep">
+                                <s-badge tone={badge.tone}>
+                                  {badge.label}
+                                </s-badge>
+                              </span>
                             </div>
                             {r.problem ? (
                               <small className="pa-error">{r.problem}</small>

@@ -69,30 +69,42 @@ export const loader = async ({ request }) => {
   const settings = await prisma.premiumSettings.findUnique({
     where: { shop: session.shop },
   });
-  const { primary, locations } = await listStockLocations(admin);
-  // Read-only: are the tees-polos theme fields available in this store?
-  const themeFields = await themeFieldsStatus(admin);
-  // Read-only: which Trends-style sales channels new products will be added to
-  let channels;
-  try {
-    channels = await salesChannelsStatus(admin);
-  } catch (error) {
-    channels = { found: [], missing: [], error: error.message };
-  }
-  // Read-only: the product whose branding Premium products copy (F2, default AS Colour 5001)
+  // Read-only Shopify questions, asked AT THE SAME TIME (they don't depend on each other).
+  // One after another they made the Settings page take several seconds to open.
   const brandingReference =
     settings?.brandingReference || DEFAULT_BRANDING_REFERENCE;
-  let branding;
-  try {
-    const ref = await readBrandingReference(admin, brandingReference);
-    branding = {
-      found: ref.found && ref.fields.length > 0,
-      title: ref.title ?? null,
-      summary: ref.summary,
-    };
-  } catch (error) {
-    branding = { found: false, title: null, summary: error.message };
-  }
+  const [
+    { primary, locations },
+    themeFields, // are the tees-polos theme fields available in this store?
+    channels, // which sales channels new products will be added to
+    branding, // the product whose branding Premium products copy (F2)
+    shipping, // F4: shipping profiles (needs read_shipping)
+    templates, // F4: the live theme's product templates (needs read_themes)
+  ] = await Promise.all([
+    listStockLocations(admin),
+    themeFieldsStatus(admin),
+    salesChannelsStatus(admin).catch((error) => ({
+      found: [],
+      missing: [],
+      error: error.message,
+    })),
+    readBrandingReference(admin, brandingReference).then(
+      (ref) => ({
+        found: ref.found && ref.fields.length > 0,
+        title: ref.title ?? null,
+        summary: ref.summary,
+      }),
+      (error) => ({ found: false, title: null, summary: error.message }),
+    ),
+    listShippingProfiles(admin).then(
+      (profiles) => ({ profiles, error: null }),
+      (error) => ({ profiles: [], error: error.message }),
+    ),
+    listProductTemplates(admin).then(
+      (t) => ({ ...t, error: null }),
+      (error) => ({ themeName: "", templates: [""], error: error.message }),
+    ),
+  ]);
   // F4, like Trends: tick boxes for every channel (ticked = saved choice, else the Trends three)
   let savedChannelIds = null;
   try {
@@ -106,20 +118,6 @@ export const loader = async ({ request }) => {
     channels.publications ?? [],
     savedChannelIds,
   );
-  // F4: shipping profiles and the live theme's product templates (need read_shipping /
-  // read_themes; until the new permissions are granted these show a note instead)
-  let shipping = { profiles: [], error: null };
-  try {
-    shipping.profiles = await listShippingProfiles(admin);
-  } catch (error) {
-    shipping = { profiles: [], error: error.message };
-  }
-  let templates = { themeName: "", templates: [""], error: null };
-  try {
-    templates = { ...(await listProductTemplates(admin)), error: null };
-  } catch (error) {
-    templates = { themeName: "", templates: [""], error: error.message };
-  }
 
   return {
     channels,
@@ -384,7 +382,11 @@ function TopicCard({ eyebrow, title, text, badge, children, pair = false }) {
           <h4>{title}</h4>
           {text ? <p>{text}</p> : null}
         </div>
-        {badge ? <s-badge tone={badge.tone}>{badge.label}</s-badge> : null}
+        {badge ? (
+          <span className="pa-badge-keep">
+            <s-badge tone={badge.tone}>{badge.label}</s-badge>
+          </span>
+        ) : null}
       </div>
       <div
         className={`pa-topic-card__body pa-form-grid${pair ? " pa-form-grid--settings-pair" : ""}`}

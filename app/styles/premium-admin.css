@@ -237,7 +237,7 @@
 }
 .pa-card__header > .pa-actions s-button {
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.15;
 }
 .pa-dashboard {
@@ -305,7 +305,7 @@
   display: block;
   margin-top: 8px;
   color: #707070;
-  font-size: 11px;
+  font-size: 12px;
 }
 .pa-dashboard-grid {
   display: grid;
@@ -357,7 +357,7 @@
 }
 .pa-ring span {
   color: #707070;
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
@@ -461,7 +461,7 @@
 }
 .pa-activity-bar small {
   color: #75807c;
-  font-size: 8px;
+  font-size: 11px;
   overflow: hidden;
   text-align: center;
   text-overflow: ellipsis;
@@ -471,7 +471,7 @@
   align-items: center;
   color: #66716d;
   display: flex;
-  font-size: 10px;
+  font-size: 11px;
   gap: 15px;
   justify-content: flex-end;
 }
@@ -527,7 +527,7 @@
 .pa-run-row small {
   margin-top: 4px;
   color: #707070;
-  font-size: 10px;
+  font-size: 11px;
 }
 .pa-run-row > div:last-child {
   display: grid;
@@ -785,7 +785,7 @@
 .pa-topic-card__eyebrow {
   margin: 0;
   color: #008060;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.09em;
   line-height: 1.2;
@@ -969,12 +969,12 @@
 }
 .pa-secret-help small {
   color: #707070;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 .pa-secret-help__status {
   color: #007a5c;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
 }
 .pa-split {
@@ -1045,7 +1045,7 @@
 .pa-setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .pa-setup-tile { padding: 12px 14px; border: 1px solid #dfe5e2; border-radius: 12px; background: #fff; min-width: 0; }
 .pa-setup-tile__top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.pa-setup-tile__top span { color: #52605b; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.pa-setup-tile__top span { color: #52605b; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .pa-setup-tile p { margin: 6px 0 0; color: #202223; overflow-wrap: anywhere; }
 .pa-card--settings {
   overflow: visible;
@@ -1214,20 +1214,20 @@
   gap: 8px;
 }
 .pa-products-table .pa-product__title {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.3;
 }
 .pa-products-table .pa-product__sub {
   color: #68736f;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
 }
 .pa-products-table .pa-code {
-  font-size: 9px;
+  font-size: 11px;
   padding: 4px 6px;
 }
 .pa-products-table .pa-view-details-button {
-  font-size: 10px;
+  font-size: 11px;
   min-height: 28px;
   padding: 5px 7px;
 }
@@ -1251,7 +1251,7 @@
   display: block;
   margin-top: 0;
   color: var(--pa-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .pa-code {
   display: inline-block;
@@ -1273,7 +1273,7 @@
   border-radius: 8px;
   background: #f1f1f1;
   color: #616161;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 .pa-empty {
@@ -1311,7 +1311,7 @@
 }
 .pa-bulk-status-control > span {
   color: #52605b;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -1335,7 +1335,7 @@
   color: #26332f;
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   min-height: 30px;
   padding: 4px 24px 4px 8px;
 }
@@ -1360,7 +1360,7 @@
   width: 108px;
 }
 .pa-shopify-status-control select {
-  font-size: 10px;
+  font-size: 11px;
   min-height: 28px;
   max-width: 88px;
   padding: 3px 20px 3px 7px;
@@ -1464,7 +1464,7 @@
 }
 .pa-updated-cell {
   color: #616161 !important;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
 }
 .pa-inline-spinner {
@@ -1491,7 +1491,7 @@
   border-radius: 8px;
   background: #eef9f3;
   color: #006e52;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   line-height: 1.3;
   text-decoration: none;
@@ -1751,7 +1751,7 @@
 .pa-products-table .pa-col-sync { width: 6%; }
 .pa-products-table .pa-col-details { width: 7%; }
 .pa-products-table .pa-col-actions { width: 8%; }
-.pa-products-table .pa-error { display: block; margin-top: 4px; font-size: 11px; line-height: 1.35; }
+.pa-products-table .pa-error { display: block; margin-top: 4px; font-size: 12px; line-height: 1.35; }
 .pa-row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pa-modal .pa-table-wrap + .pa-table-wrap { margin-top: 12px; }
 @media (max-width: 900px) {
@@ -1845,7 +1845,7 @@
 }
 .pa-cron-tabs small {
   color: #6c7773;
-  font-size: 10px;
+  font-size: 11px;
   white-space: nowrap;
 }
 .pa-cron-tabs a.is-active small {
@@ -1875,7 +1875,7 @@
 .pa-log-card span {
   color: #66726f;
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   margin-bottom: 4px;
   text-transform: uppercase;
@@ -1891,7 +1891,7 @@
 .pa-log-card small {
   color: #68736f;
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
   margin-top: 3px;
 }
@@ -2002,7 +2002,7 @@
 .pa-log-table td > small {
   color: #73807b;
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
   margin-top: 4px;
 }
@@ -2015,7 +2015,7 @@
   color: #b42318;
   cursor: pointer;
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 750;
   margin-top: 6px;
   padding: 0;
@@ -2040,13 +2040,13 @@
   border-radius: 5px;
   color: #52605b;
   display: flex;
-  font-size: 10px;
+  font-size: 11px;
   gap: 8px;
   justify-content: space-between;
   padding: 4px 6px;
 }
 .pa-log-change-list li strong {
-  font-size: 10px;
+  font-size: 11px;
 }
 .pa-log-change-list li span {
   font-variant-numeric: tabular-nums;
@@ -2058,7 +2058,7 @@
   border-radius: 7px;
   color: #076957;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 750;
   padding: 7px 10px;
   white-space: nowrap;
@@ -2119,7 +2119,7 @@
   color: #46524e;
   cursor: pointer;
   display: flex;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 750;
   gap: 8px;
   justify-content: space-between;
@@ -2131,7 +2131,7 @@
   background: #edf1ef;
   border-radius: 999px;
   display: inline-flex;
-  font-size: 9px;
+  font-size: 11px;
   justify-content: center;
   min-width: 22px;
   padding: 3px 6px;
@@ -2160,7 +2160,7 @@
 }
 .pa-log-modal__head span {
   color: #087968;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -2172,7 +2172,7 @@
 }
 .pa-log-modal__head p {
   color: #6b7672;
-  font-size: 11px;
+  font-size: 12px;
   margin: 0;
 }
 .pa-log-modal__head button {
@@ -2213,7 +2213,7 @@
   background: #d8f8e5;
   border-radius: 999px;
   color: #08704e;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 750;
   padding: 3px 7px;
   text-transform: capitalize;
@@ -2224,7 +2224,7 @@
 }
 .pa-log-detail-item__head > .pa-log-watched-badge,
 .pa-log-detail-item__head > .pa-log-unread-badge {
-  font-size: 8px;
+  font-size: 11px;
   letter-spacing: 0.03em;
   padding: 3px 6px;
   text-transform: uppercase;
@@ -2256,7 +2256,7 @@
 .pa-log-detail-item__head small,
 .pa-log-detail-item__content p {
   color: #6d7874;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
   margin: 0;
   overflow-wrap: anywhere;
@@ -2272,7 +2272,7 @@
 }
 .pa-log-change-list li em {
   border-radius: 999px;
-  font-size: 9px;
+  font-size: 11px;
   font-style: normal;
   font-weight: 800;
   padding: 3px 6px;
@@ -2309,13 +2309,13 @@
   color: #29332f;
 }
 .pa-log-modal__empty p {
-  font-size: 11px;
+  font-size: 12px;
   margin: 5px 0 0;
 }
 .pa-log-legacy {
   color: #7b8581;
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   max-width: 150px;
 }
 .pa-log-empty {
@@ -2466,4 +2466,209 @@
 }
 .pa-shopify-status-control select {
   min-width: 88px;
+}
+
+/* ===== UI polish 2 Dec 2026: loading, readability, upload card, table, phones ===== */
+
+/* Page loading: thin moving bar + old page fades while the next one loads */
+.pa-page-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 3px;
+  z-index: 1000;
+  overflow: hidden;
+  background: rgba(0, 128, 96, 0.15);
+}
+.pa-page-progress span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  background: #008060;
+  border-radius: 3px;
+  animation: pa-progress 1.1s ease-in-out infinite;
+}
+@keyframes pa-progress {
+  from { left: -40%; }
+  to { left: 100%; }
+}
+body.pa-is-changing-page .pa-shell {
+  opacity: 0.45;
+  pointer-events: none;
+  transition: opacity 150ms ease 120ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-page-progress span { animation: none; left: 0; width: 100%; }
+}
+
+/* Readability: body text 13px, secondary text 12px, nothing smaller than 11px */
+.pa-shell { font-size: 13px; line-height: 1.45; }
+.pa-card__header h3 { font-size: 16px; line-height: 1.3; }
+.pa-card__header p,
+.pa-card__meta { font-size: 13px; line-height: 1.5; }
+.pa-products-table .pa-product__title,
+.pa-product__title { font-size: 13px; line-height: 1.35; }
+.pa-products-table .pa-product__sub,
+.pa-product__sub { font-size: 12px; }
+
+/* Badges never get squeezed into "Removed by …" */
+/* s-badge itself is display: contents, so the wrapper keeps its full width */
+.pa-badge-keep { display: inline-flex; flex: 0 0 auto; max-width: 100%; }
+
+/* Home: "Every 15 min · Healthy · last success …" on one line */
+.pa-sync-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+/* Home chart: the runs fill the width (not 12 fixed slots), wider bars, readable labels */
+.pa-activity-chart__plot {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.pa-activity-bar > div span { width: min(14px, 40%); }
+
+/* Product management: upload box + action buttons with a short line under each */
+.pa-pm { display: grid; gap: 18px; }
+.pa-pm__upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.pa-file {
+  position: relative;
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1.5px dashed #b5bdba;
+  border-radius: 12px;
+  background: #f8faf9;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.pa-file:hover,
+.pa-file:focus-within { border-color: #008060; background: #f1f8f5; }
+.pa-file__icon {
+  flex: 0 0 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e3f1ec;
+  color: #00684e;
+  font-size: 18px;
+  font-weight: 700;
+}
+.pa-file__text { display: grid; gap: 2px; min-width: 0; }
+.pa-file__text strong {
+  font-size: 14px;
+  color: #202223;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-file__text small { font-size: 12px; color: var(--pa-muted); }
+.pa-file__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.pa-pm__actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid #ececec;
+}
+.pa-pm__action {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 12px;
+  border: 1px solid #e4e9e7;
+  border-radius: 12px;
+  background: #fff;
+}
+.pa-pm__action s-button { width: 100%; }
+.pa-pm__action small { font-size: 12px; color: var(--pa-muted); line-height: 1.4; }
+.pa-pm > .pa-card__meta { margin: 0; }
+
+/* Styles table: room for the Sync state badge, actions side by side */
+.pa-table.pa-products-table { min-width: 1000px; }
+.pa-products-table .pa-col-product { width: 22%; }
+.pa-products-table .pa-col-updated { width: 9%; }
+.pa-products-table .pa-col-markup { width: 11%; }
+.pa-products-table .pa-col-status { width: 17%; }
+.pa-products-table .pa-col-shopify-status { width: 11%; }
+.pa-products-table .pa-col-sync { width: 6%; }
+.pa-products-table .pa-col-details { width: 6%; }
+.pa-products-table .pa-col-actions { width: 12%; }
+.pa-products-table td { vertical-align: middle; }
+.pa-products-table .pa-error { display: block; margin-top: 4px; font-size: 12px; line-height: 1.35; }
+.pa-row-actions { flex-wrap: nowrap; justify-content: center; gap: 6px; }
+.pa-row-actions .pa-view-details-button,
+.pa-row-actions .pa-admin-product-link {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: max-content;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+/* Activity: 4 summary cards in one row (2 × 2 on small screens), never 3 + 1 */
+.pa-log-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+/* Settings: Save settings stays in reach at the bottom of the screen */
+.pa-settings-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--pa-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.06);
+}
+
+/* Tablet */
+@media (max-width: 900px) {
+  .pa-pm__actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pa-log-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Phone: 2 × 2 number cards, full-width buttons */
+@media (max-width: 600px) {
+  .pa-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .pa-metric { min-height: 0; padding: 12px; }
+  .pa-metric strong { font-size: 22px; }
+  .pa-pm__upload s-button { width: 100%; }
+  .pa-pm__upload { display: grid; }
+  .pa-pm__actions { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pa-pm__action { padding: 10px; }
+  .pa-log-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pa-settings-save s-button { width: 100%; }
+}
+.pa-products-table tbody td:nth-child(5) > :first-child { white-space: nowrap; }
+
+/* Activity job tabs: name on top, schedule under it, nothing cut off */
+.pa-cron-tabs a { flex-direction: column; gap: 1px; padding-top: 8px; padding-bottom: 8px; text-align: center; }
+.pa-cron-tabs strong { overflow: visible; white-space: nowrap; font-size: 13px; }
+@media (max-width: 760px) {
+  .pa-cron-tabs { overflow-x: auto; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .pa-cron-tabs a { flex: 0 0 auto; min-width: 128px; scroll-snap-align: start; }
+}
+@media (max-width: 600px) {
+  .pa-setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }

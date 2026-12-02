@@ -21,70 +21,71 @@ export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
   const shop = session.shop;
 
-  const groups = await prisma.premiumStyle.groupBy({
-    by: ["status"],
-    where: { shop },
-    _count: { _all: true },
-  });
+  // All independent reads at the same time: one after another they slowed the page switch
+  const [groups, attention, skuCount, settings, runs, lastSync, recent] =
+    await Promise.all([
+      prisma.premiumStyle.groupBy({
+        by: ["status"],
+        where: { shop },
+        _count: { _all: true },
+      }),
+      prisma.premiumStyle.count({
+        where: {
+          shop,
+          OR: [
+            { status: { in: ["FAILED", "REMOVED"] } },
+            { lastError: { not: null } },
+          ],
+        },
+      }),
+      prisma.premiumVariant.count({
+        where: { shop, shopifyVariantId: { not: null } },
+      }),
+      prisma.premiumSettings.findUnique({ where: { shop } }),
+      // The latest 12 runs: the bar chart (oldest → newest) and the "Latest runs" list
+      prisma.premiumSyncLog.findMany({
+        where: { shop },
+        orderBy: { startedAt: "desc" },
+        take: 12,
+        select: {
+          id: true,
+          job: true,
+          startedAt: true,
+          finishedAt: true,
+          checked: true,
+          updated: true,
+          failed: true,
+          message: true,
+        },
+      }),
+      prisma.premiumWatermark.findFirst({
+        where: { shop, feed: "stock" },
+        select: { lastSuccessAt: true, lastError: true },
+      }),
+      prisma.premiumStyle.findMany({
+        where: { shop, status: { not: "PENDING" } },
+        orderBy: { updatedAt: "desc" },
+        take: 6,
+        select: {
+          style: true,
+          title: true,
+          status: true,
+          updatedAt: true,
+          lastError: true,
+          rawJson: true,
+        },
+      }),
+    ]);
   const counts = Object.fromEntries(
     groups.map((g) => [g.status, g._count._all]),
   );
   const total = groups.reduce((n, g) => n + g._count._all, 0);
-  const attention = await prisma.premiumStyle.count({
-    where: {
-      shop,
-      OR: [
-        { status: { in: ["FAILED", "REMOVED"] } },
-        { lastError: { not: null } },
-      ],
-    },
-  });
-  const skuCount = await prisma.premiumVariant.count({
-    where: { shop, shopifyVariantId: { not: null } },
-  });
-
-  const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
   let tokenSource;
   try {
     tokenSource = resolvePremiumToken(settings).source; // "settings" | "env" | "none"
   } catch {
     tokenSource = "error"; // saved token can't be read
   }
-
-  // The latest 12 runs: the bar chart (oldest → newest) and the "Latest runs" list
-  const runs = await prisma.premiumSyncLog.findMany({
-    where: { shop },
-    orderBy: { startedAt: "desc" },
-    take: 12,
-    select: {
-      id: true,
-      job: true,
-      startedAt: true,
-      finishedAt: true,
-      checked: true,
-      updated: true,
-      failed: true,
-      message: true,
-    },
-  });
-  const lastSync = await prisma.premiumWatermark.findFirst({
-    where: { shop, feed: "stock" },
-    select: { lastSuccessAt: true, lastError: true },
-  });
-
-  const recent = await prisma.premiumStyle.findMany({
-    where: { shop, status: { not: "PENDING" } },
-    orderBy: { updatedAt: "desc" },
-    take: 6,
-    select: {
-      style: true,
-      title: true,
-      status: true,
-      updatedAt: true,
-      lastError: true,
-      rawJson: true,
-    },
-  });
   const variantCounts = await prisma.premiumVariant.groupBy({
     by: ["style"],
     where: { shop, style: { in: recent.map((r) => r.style) } },
@@ -282,7 +283,7 @@ export default function Overview() {
             <div className="pa-card__header">
               <div>
                 <h3>Stock &amp; price sync</h3>
-                <p className="pa-card__meta">
+                <p className="pa-card__meta pa-sync-meta">
                   Every 15 min ·{" "}
                   <s-badge
                     tone={syncOk ? "success" : lastRun ? "critical" : "neutral"}
