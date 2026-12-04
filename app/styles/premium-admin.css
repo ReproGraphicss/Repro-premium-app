@@ -2722,3 +2722,10 @@ body.pa-is-changing-page .pa-shell {
 .pa-bulk-status-control select {
   min-width: 112px;
 }
+
+/* Import all progress (4 Dec 2026, like Trends' Sync all progress) */
+.pa-progress { margin-top: 14px; padding: 12px 14px; border: 1px solid #d7e3dd; border-radius: 10px; background: #f6faf8; display: grid; gap: 8px; }
+.pa-progress__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pa-progress__bar { height: 8px; border-radius: 999px; background: #e3ebe7; overflow: hidden; }
+.pa-progress__bar span { display: block; height: 100%; background: #1f8a5b; transition: width 0.3s ease; }
+.pa-progress small { color: #4a5a53; font-size: 12px; }

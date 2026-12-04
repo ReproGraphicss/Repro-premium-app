@@ -206,6 +206,16 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   **Verified 4 Dec 2026:** 711 imported (Active, 1 variant); Remove → re-upload → Import "0 created ·
   5 updated · 0 failed". Test connection OK with the read-only token. Markup back at 40%.
   Checklist section 5 complete.
+- **Import all like Trends' Sync all (4 Dec 2026):** the styles page button "Import all (N)" loops
+  in the browser, ONE style per request to `app/routes/app.import-one.jsx` (JSON route: `start` →
+  codes + Activity run, `one` → `importStylesToShopify(admin, shop, [style])`, `finish`), progress
+  bar + Stop, tab must stay open. No 20-per-click limit for staff any more (ticked "Import
+  selected" still 20). Upload row limit 1,000 → 20,000 (5 MB file limit is the real cap, like
+  Trends). Same day: duplicate Colour × Size SKUs in Premium's data (53 styles) get the product
+  code in the colour name (`clashFreeColourLabels`); LABTEE/OODLI/SLEREM have no price (Remove);
+  GBM0012 photo URLs have spaces (pending). Trends feature gap list given to Farhan 4 Dec 2026:
+  pending Check issues/repair, per-product markup, quote-only products, default status setting,
+  markets, corporate pack (?), delete from Shopify (needs OK).
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

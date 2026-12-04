@@ -31,7 +31,7 @@ test("invalid values are skipped, never saved", async () => {
 
 test("too many rows, no style column, empty sheet and wrong file types are refused", async () => {
   const many = "style\n" + Array.from({ length: MAX_ROWS + 1 }, (_, i) => `S${i}`).join("\n");
-  await assert.rejects(readStyleSheet(csv(many)), /limit is 1000/);
+  await assert.rejects(readStyleSheet(csv(many)), /limit is 20000/);
   await assert.rejects(readStyleSheet(csv("name\nabc\n")), /column called "style"/);
   await assert.rejects(readStyleSheet(csv("")), /empty/);
   await assert.rejects(readStyleSheet(csv("style\n1\n", "styles.pdf")), /\.xlsx or \.csv/);

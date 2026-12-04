@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Form,
@@ -6,6 +6,7 @@ import {
   useActionData,
   useLoaderData,
   useNavigation,
+  useRevalidator,
   useSubmit,
 } from "react-router";
 import { useResultNotice } from "../lib/use-result-notice";
@@ -567,11 +568,17 @@ const STORE_BADGE = {
 export default function PremiumStylesPage() {
   const data = useLoaderData();
   const { rows, filters, paging, counts, attention, allCount, lastSync } = data;
-  const result = useActionData();
-  const resultRef = useResultNotice(result);
+  const actionResult = useActionData();
   const navigation = useNavigation();
   const submit = useSubmit();
-  const busy = navigation.state === "submitting";
+  const revalidator = useRevalidator();
+  // "Import all" like Trends' "Sync all": one style per request, with a progress bar
+  const [run, setRun] = useState(null); // { total, done, created, updated, failed, current }
+  const [runResult, setRunResult] = useState(null);
+  const stopRef = useRef(false);
+  const result = runResult ?? actionResult;
+  const resultRef = useResultNotice(result);
+  const busy = navigation.state === "submitting" || Boolean(run);
   const working = busy ? navigation.formData?.get("intent") : null;
   const workingStyles = busy
     ? (navigation.formData?.getAll("styles") ?? [])
@@ -584,7 +591,96 @@ export default function PremiumStylesPage() {
   // After an action finishes: close the pop-up; after a removal, forget the ticks
   useEffect(() => {
     if (navigation.state === "idle") setConfirm(null);
+    if (navigation.state === "submitting") setRunResult(null); // a newer click replaces it
   }, [navigation.state]);
+  // Warn before leaving the page while Import all is running (it stops when the tab closes)
+  useEffect(() => {
+    if (!run) return undefined;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [run]);
+
+  const importAll = async () => {
+    setConfirm(null);
+    setRunResult(null);
+    stopRef.current = false;
+    const post = async (fields) => {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+      const response = await fetch("/app/import-one", {
+        method: "POST",
+        body: fd,
+        headers: { Accept: "application/json" },
+      });
+      const type = response.headers.get("content-type") || "";
+      if (!type.includes("json"))
+        throw new Error(`The server did not answer (HTTP ${response.status})`);
+      return response.json();
+    };
+    let start;
+    try {
+      start = await post({ intent: "start" });
+    } catch (error) {
+      setRunResult({ ok: false, message: error.message });
+      return;
+    }
+    if (!start.ok) {
+      setRunResult(start);
+      return;
+    }
+    const state = { total: start.styles.length, done: 0, created: 0, updated: 0, failed: 0, current: "" };
+    setRun({ ...state });
+    let stopReason = "";
+    for (const style of start.styles) {
+      if (stopRef.current) {
+        stopReason = "stopped";
+        break;
+      }
+      state.current = style;
+      setRun({ ...state });
+      try {
+        const one = await post({ intent: "one", style, logId: start.logId });
+        if (one.stop) {
+          stopReason = one.message;
+          break;
+        }
+        if (one.outcome === "created") state.created++;
+        else if (one.outcome === "updated") state.updated++;
+        else if (one.outcome === "failed") state.failed++;
+      } catch {
+        // Lost answer (e.g. the app was waking up): count it as failed and carry on, like Trends
+        state.failed++;
+      }
+      state.done++;
+      setRun({ ...state });
+      if (state.done % 10 === 0) revalidator.revalidate();
+    }
+    let message;
+    try {
+      const fin = await post({ intent: "finish", logId: start.logId, stopped: stopReason ? "1" : "0" });
+      message = fin.message;
+    } catch {
+      message = `Import all: ${state.created} created · ${state.updated} updated · ${state.failed} failed`;
+    }
+    if (stopReason && stopReason !== "stopped") message = `${message} – stopped: ${stopReason}`;
+    if (state.done < state.total) message += ` · ${state.total - state.done} not done – click Import all again`;
+    setRun(null);
+    setRunResult({ ok: state.failed === 0 && !stopReason, message });
+    revalidator.revalidate();
+  };
+  const askImportAll = () =>
+    setConfirm({
+      run: importAll,
+      title: `Import all ${importable} styles to Shopify?`,
+      body:
+        `New styles are created and the ones already in Shopify are updated, one at a time (like Trends' Sync all). ` +
+        `Keep this tab open until it finishes; you can stop at any time and the styles done so far stay done.`,
+      confirmLabel: "Start import",
+    });
   useEffect(() => {
     if (result?.ok) setSelected([]);
   }, [result]);
@@ -653,10 +749,11 @@ export default function PremiumStylesPage() {
     {
       intent: "import",
       variant: "primary",
-      label: `Import to Shopify (${importable})`,
-      busyLabel: "Importing… (can take a minute)",
-      hint: "Create or update the Shopify products",
+      label: `Import all (${importable})`,
+      busyLabel: "Importing…",
+      hint: "Create or update the Shopify products, one by one",
       disabled: importable === 0,
+      onClick: askImportAll,
     },
     {
       intent: "sync",
@@ -765,21 +862,62 @@ export default function PremiumStylesPage() {
               </s-button>
             </Form>
             <div className="pa-pm__actions">
-              {actions.map((a) => (
-                <Form method="post" key={a.intent} className="pa-pm__action">
-                  <input type="hidden" name="intent" value={a.intent} />
-                  <s-button
-                    type="submit"
-                    variant={a.variant}
-                    disabled={busy || a.disabled || undefined}
-                    loading={working === a.intent || undefined}
-                  >
-                    {working === a.intent ? a.busyLabel : a.label}
-                  </s-button>
-                  <small>{a.hint}</small>
-                </Form>
-              ))}
+              {actions.map((a) =>
+                a.onClick ? (
+                  <div key={a.intent} className="pa-pm__action">
+                    <s-button
+                      variant={a.variant}
+                      disabled={busy || a.disabled || undefined}
+                      loading={run ? true : undefined}
+                      onClick={a.onClick}
+                    >
+                      {run ? a.busyLabel : a.label}
+                    </s-button>
+                    <small>{a.hint}</small>
+                  </div>
+                ) : (
+                  <Form method="post" key={a.intent} className="pa-pm__action">
+                    <input type="hidden" name="intent" value={a.intent} />
+                    <s-button
+                      type="submit"
+                      variant={a.variant}
+                      disabled={busy || a.disabled || undefined}
+                      loading={working === a.intent || undefined}
+                    >
+                      {working === a.intent ? a.busyLabel : a.label}
+                    </s-button>
+                    <small>{a.hint}</small>
+                  </Form>
+                ),
+              )}
             </div>
+            {run ? (
+              <div className="pa-progress" role="status" aria-live="polite">
+                <div className="pa-progress__top">
+                  <strong>
+                    Importing to Shopify: {run.done} of {run.total} (
+                    {Math.round((run.done / Math.max(1, run.total)) * 100)}%)
+                  </strong>
+                  <s-button
+                    tone="critical"
+                    disabled={stopRef.current || undefined}
+                    onClick={() => {
+                      stopRef.current = true;
+                      setRun((r) => (r ? { ...r } : r));
+                    }}
+                  >
+                    {stopRef.current ? "Stopping after this style…" : "Stop"}
+                  </s-button>
+                </div>
+                <div className="pa-progress__bar">
+                  <span style={{ width: `${(run.done / Math.max(1, run.total)) * 100}%` }} />
+                </div>
+                <small>
+                  {run.created} created · {run.updated} updated · {run.failed} failed
+                  {run.current ? ` · now: ${run.current}` : ""} · keep this tab open
+                </small>
+              </div>
+            ) : null}
             <p className="pa-card__meta">
               Last sync:{" "}
               {lastSync
@@ -1137,7 +1275,11 @@ export default function PremiumStylesPage() {
           value={confirm}
           busy={busy}
           onCancel={() => !busy && setConfirm(null)}
-          onConfirm={() => send(confirm.intent, confirm.styles, confirm.extra)}
+          onConfirm={() =>
+            confirm.run
+              ? confirm.run()
+              : send(confirm.intent, confirm.styles, confirm.extra)
+          }
         />
       ) : null}
     </s-page>

@@ -6,7 +6,7 @@ Project notes, decisions and safety rules: see `CLAUDE.md`.
 
 ## What it does
 
-1. **Upload** an Excel/CSV sheet with a `style` column (e.g. `101CVC`). Up to 1,000 rows; invalid codes are skipped.
+1. **Upload** an Excel/CSV sheet with a `style` column (e.g. `101CVC`). No row limit (5 MB file limit, like Trends); invalid codes are skipped. **Import all** then imports every style one by one with a progress bar.
 2. **Fetch from Premium** reads those styles from Premium's API (read-only: GET requests only) and saves colours, sizes, SKUs, costs and stock in the app's database.
 3. **Import to Shopify** creates one **DRAFT** product per style (tag `Premium Apparel`, options Colour × Size, Premium's exact SKUs), up to 20 styles per click. A second import updates the same product, never a duplicate.
 4. **Hourly sync** (`POST /cron/premium`) updates stock, cost and price of imported products. Discontinued SKUs go to stock 0; nothing is ever deleted automatically.

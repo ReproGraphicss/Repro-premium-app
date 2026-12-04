@@ -3,7 +3,9 @@
 import { readSheet } from "read-excel-file/node";
 import { parse } from "csv-parse/sync";
 
-export const MAX_ROWS = 1000;
+// Like Trends (4 Dec 2026): no small row limit, the 5 MB file limit (upload page) is the real cap.
+// This is only a safety net against a broken sheet with endless rows.
+export const MAX_ROWS = 20000;
 // A Premium style code: letters/digits/dashes, starting with a letter or digit, max 20
 // characters (e.g. 101CVC, 2004CVC, 5400B). Anything else is skipped, not saved.
 const STYLE_PATTERN = /^[A-Z0-9][A-Z0-9-]{0,19}$/;
