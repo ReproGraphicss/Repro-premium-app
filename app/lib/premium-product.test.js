@@ -145,6 +145,27 @@ test("barcodes with letters are kept but not labelled GTIN", () => {
   assert.deepEqual(input.variants[0].barcodes, [{ value: "10W8J2LSM0" }]);
 });
 
+test("GTIN check digit: real ones pass, Premium's bad ones (711) fail", async () => {
+  const { isValidGtin } = await import("./premium-product.js");
+  assert.equal(isValidGtin("00191675365133"), true); // GTIN-14
+  assert.equal(isValidGtin("4006381333931"), true); // EAN-13
+  assert.equal(isValidGtin("036000291452"), true); // UPC-A
+  assert.equal(isValidGtin("96385074"), true); // EAN-8
+  assert.equal(isValidGtin("00821780033303"), false); // 711: check digit should be 5
+  assert.equal(isValidGtin("00884074039959"), false); // 1566
+  assert.equal(isValidGtin("10W8J2LSM0"), false);
+  assert.equal(isValidGtin("12345"), false);
+});
+
+test("a barcode with a wrong check digit is kept but not labelled GTIN", () => {
+  const badRaw = { ...raw, colours: [{ name: "BL", description: "Black", sizes: [{ size: "S", sku: "Y-S", barcode: "00821780033303" }] }] };
+  const { input } = buildProductSetInput({
+    style: { ...style, rawJson: JSON.stringify(badRaw) },
+    variants: [{ sku: "Y-S", colour: "Black", size: "S", cost: "5", stock: 1 }],
+  });
+  assert.deepEqual(input.variants[0].barcodes, [{ value: "00821780033303" }]);
+});
+
 test("title: style code removed only at the start; never left empty", async () => {
   const { productTitle } = await import("./premium-product.js");
   assert.equal(productTitle({ style: "101CVC", title: "101CVC American Apparel CVC Womens Racerneck Tank" }), "American Apparel CVC Womens Racerneck Tank");

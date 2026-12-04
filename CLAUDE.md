@@ -198,6 +198,11 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   Checklist section 5 run in the admin (2 Dec): Details, Store status Draft↔Active, bulk Fetch /
   Sync / Publish / Set status, Activity View N items + style search all pass. Left: a real
   Remove of a throwaway style (needs a sheet upload). Hosted Settings markup is 59.91%.
+- **GTIN check digit (3 Dec 2026):** 711 import failed "GTIN barcode checksum validation failed
+  for '00821780033303'". 1,911 Premium barcodes (35 styles) are 8/12/13/14 digits with a WRONG
+  check digit. `isValidGtin` (premium-product.js, tests) labels GTIN only when the check digit is
+  right; others are sent without a type (like barcodes with letters). To verify after deploy:
+  711 imports ("1 created"), then the real Remove test (Remove → re-upload → "0 created · 1 updated").
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

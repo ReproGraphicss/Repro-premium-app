@@ -55,10 +55,23 @@ function orderFromRaw(raw) {
   return { colours, sizes };
 }
 
-// Only label a barcode as GTIN when it really is one (8, 12, 13 or 14 digits).
-// Some Premium barcodes contain letters (e.g. "10W8J2LSM0"): keep them, without a type.
+// A real GTIN is 8, 12, 13 or 14 digits AND its last digit is the GS1 check digit
+// (weights 3,1,3,1… from the right). Shopify refuses a GTIN whose check digit is wrong, and
+// ~1,900 Premium barcodes (35 styles, e.g. 711 "00821780033303") have a wrong one (3 Dec 2026).
+export function isValidGtin(value) {
+  if (!/^(\d{8}|\d{12,14})$/.test(value)) return false;
+  const digits = [...value].map(Number);
+  const check = digits.pop();
+  const sum = digits
+    .reverse()
+    .reduce((total, d, i) => total + d * (i % 2 === 0 ? 3 : 1), 0);
+  return (10 - (sum % 10)) % 10 === check;
+}
+
+// Only label a barcode as GTIN when it really is one. Others (letters, e.g. "10W8J2LSM0",
+// or a wrong check digit) are kept, without a type, so the import still works.
 function barcodeInput(value) {
-  return /^(\d{8}|\d{12,14})$/.test(value) ? { value, type: "GTIN" } : { value };
+  return isValidGtin(value) ? { value, type: "GTIN" } : { value };
 }
 
 const unique = (list) => [...new Set(list)];
