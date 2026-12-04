@@ -203,6 +203,9 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   check digit. `isValidGtin` (premium-product.js, tests) labels GTIN only when the check digit is
   right; others are sent without a type (like barcodes with letters). To verify after deploy:
   711 imports ("1 created"), then the real Remove test (Remove → re-upload → "0 created · 1 updated").
+  **Verified 4 Dec 2026:** 711 imported (Active, 1 variant); Remove → re-upload → Import "0 created ·
+  5 updated · 0 failed". Test connection OK with the read-only token. Markup back at 40%.
+  Checklist section 5 complete.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
@@ -219,8 +222,8 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
    or its `trends.*` metafields. (Updated by Farhan, 28 Nov 2026.)
 3. Every product the app creates starts as **DRAFT** and is tagged `Premium Apparel`.
 4. Never call `POST /v1/orders` or any write endpoint on Premium's API — orders there are real
-   and immediate. Premium's token CAN place orders (confirmed 3 Dec 2026; Farhan accepted this),
-   so every Premium call must go through `premiumGet` (GET only) — never add another.
+   and immediate. Premium removed the token's write access on 4 Dec 2026 (now read-only), and
+   every Premium call still goes through `premiumGet` (GET only) — never add another.
 5. Secrets (Premium token, CRON_SECRET, encryption key) live only in `.env`. Never put them in
    code, commits, logs or chat. Check `.gitignore` covers `.env` and `*.sqlite`.
 6. Never send Premium's cost price to the storefront (no public metafields, no app-proxy
@@ -701,6 +704,9 @@ Go-live checks (don't forget):
   the risk** — no read-only key; protection = GET-only guard (locked by
   `app/lib/premium-readonly.test.js`) + token encrypted in Settings, never shown. Treat the
   token like a payment card: master copy only in the password manager.
+  **Update 4 Dec 2026: Premium removed the token's write access — it is now read-only.** The
+  GET-only guard and its test stay as a second lock. `PREMIUM_TOKEN` removed from local `.env`
+  (the app uses the token saved in Settings).
 - No new locations, POS Pro or paid add-ons on the live store; pick an existing location.
 - Template: live already has `product.tees-polos.json` and all the field definitions, so
   nothing is uploaded or created on live — just set Settings → template `tees-polos`.
