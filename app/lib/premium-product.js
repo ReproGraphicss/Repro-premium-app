@@ -74,6 +74,39 @@ function barcodeInput(value) {
   return isValidGtin(value) ? { value, type: "GTIN" } : { value };
 }
 
+// Premium's product code of a SKU: "A50002SAOS-4XL" → "A50002SAOS"
+const productCodeOf = (sku) => String(sku).replace(/-[^-]*$/, "");
+
+// Premium sometimes lists two SKUs with the same colour AND size in one style (4 Dec 2026:
+// 53 styles, e.g. RDTORG = 4 towels all "Grey/Blue · Uni"; 5000 Sand has two 4XL SKUs).
+// Shopify needs every Colour × Size to be unique, so: per colour, Premium's product codes are
+// grouped; the biggest group keeps the plain colour name, groups that clash with sizes already
+// taken get their code added ("Sand (A50002SAOS)"). Every SKU is kept. Styles without a clash
+// get exactly the labels they had before.
+function clashFreeColourLabels(variants, baseLabel) {
+  const byColour = new Map(); // base label → Map(product code → SKU rows), in Premium's order
+  for (const v of variants) {
+    const base = baseLabel(v);
+    if (!byColour.has(base)) byColour.set(base, new Map());
+    const groups = byColour.get(base);
+    const code = productCodeOf(v.sku);
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push(v);
+  }
+  const labelBySku = new Map();
+  for (const [base, groups] of byColour) {
+    const taken = new Set();
+    const ordered = [...groups.entries()].sort((a, b) => b[1].length - a[1].length); // stable
+    for (const [code, rows] of ordered) {
+      const clashes = rows.some((v) => taken.has(String(v.size).trim()));
+      const label = clashes ? `${base} (${code})` : base;
+      if (!clashes) rows.forEach((v) => taken.add(String(v.size).trim()));
+      rows.forEach((v) => labelBySku.set(v.sku, label));
+    }
+  }
+  return (v) => labelBySku.get(v.sku) ?? baseLabel(v);
+}
+
 const unique = (list) => [...new Set(list)];
 const sortBy = (order) => (a, b) => {
   const ia = order.indexOf(a);
@@ -125,11 +158,12 @@ export function buildProductSetInput({
     if (!codesPerName.has(name)) codesPerName.set(name, new Set());
     codesPerName.get(name).add(d?.colourCode || "");
   }
-  const colourLabel = (v) => {
+  const baseLabel = (v) => {
     const d = details.get(v.sku);
     const name = d?.colourName || v.colour;
     return codesPerName.get(name).size > 1 && d?.colourCode ? `${name} (${d.colourCode})` : name;
   };
+  const colourLabel = clashFreeColourLabels(variants, baseLabel);
 
   // Every SKU we know, discontinued ones included (missing ones would be DELETED by Shopify).
   const rows = [...variants].sort(

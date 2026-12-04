@@ -136,6 +136,24 @@ test("two colour codes with the same name get the code added", () => {
   assert.deepEqual(input.productOptions[0].values.map((v) => v.name), ["Black (BL)", "Black (BK)"]);
 });
 
+test("two SKUs with the same colour and size: the extra one gets its product code, none dropped", () => {
+  // Like Premium's 5000 Sand (two 4XL SKUs) and RDTORG (4 towels, all Grey/Blue · Uni)
+  const clashRaw = {
+    ...raw,
+    colours: [{ name: "SA", description: "Sand", sizes: [
+      { size: "S", sku: "50002SA-S" }, { size: "M", sku: "50002SA-M" },
+      { size: "4XL", sku: "50002SAOS-4XL" }, { size: "4XL", sku: "A50002SAOS-4XL" },
+    ] }],
+  };
+  const rowsIn = clashRaw.colours[0].sizes.map((s) => ({ sku: s.sku, colour: "Sand", size: s.size, cost: "5", stock: 1 }));
+  const { input, premiumSkuByOptions } = buildProductSetInput({ style: { ...style, rawJson: JSON.stringify(clashRaw) }, variants: rowsIn });
+  assert.equal(input.variants.length, 4);
+  assert.deepEqual(input.productOptions[0].values.map((v) => v.name), ["Sand", "Sand (A50002SAOS)"]);
+  assert.equal(premiumSkuByOptions.get("Sand|4XL"), "50002SAOS-4XL");
+  assert.equal(premiumSkuByOptions.get("Sand (A50002SAOS)|4XL"), "A50002SAOS-4XL");
+  assert.equal(premiumSkuByOptions.get("Sand|S"), "50002SA-S");
+});
+
 test("barcodes with letters are kept but not labelled GTIN", () => {
   const oddRaw = { ...raw, colours: [{ name: "BL", description: "Black", sizes: [{ size: "S", sku: "Y-S", barcode: "10W8J2LSM0" }] }] };
   const { input } = buildProductSetInput({
