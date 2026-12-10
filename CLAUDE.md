@@ -234,6 +234,15 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   image server only, never the API). Whole catalogue checked: 7 links changed, all 200 except
   GBM0012's white single (missing at Premium). $0-price fix NOT built (Farhan, 10 Dec 2026):
   the 91 non-importable styles are not garments; a $0 SKU fails safely and shows in red.
+- **Variants over 250 + stray spaces (10 Dec 2026):** 5000 (317) and 1717 (358) are the only
+  styles over 250 variants (Shopify allows 2,048). Variants are now read 250 per page everywhere
+  (`findProductByStyle`, new `allVariants` after productSet, theme-fields photos); before, variants
+  251+ never got premium.sku and were not synced. Colour/size names are tidied (`tidyName`: trim,
+  single spaces) because Shopify trims option values (R482X " Safety Yellow / Black", UC25600
+  "White / Black Mesh "). `linkVariantsByOptions` self-repairs variants without premium.sku by
+  exact Colour + Size (one Premium SKU, not taken); hand-added variants still stop the import.
+  To verify after deploy: import 5000, 1717, R482X, UC25600 → updated, no Problem; Full check
+  SKU count up by ~185.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

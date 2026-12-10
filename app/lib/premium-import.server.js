@@ -19,6 +19,7 @@ import {
   productTitle,
   STYLE_METAFIELD,
   STYLE_METAFIELD_TYPE,
+  linkVariantsByOptions,
 } from "./premium-product.js";
 import { galleryChanged } from "./premium-jobs.js";
 import { PREMIUM_SKU_FIELD, productHandle } from "./premium-naming.js";
@@ -198,50 +199,58 @@ export async function ensureStyleMetafieldDefinition(admin) {
 // Returns { id, variants: [{ id, sku, inventoryItemId, available }] } or null if not in Shopify.
 // `sku` here is PREMIUM's SKU: from the hidden premium.sku field, or (products imported before
 // F1, 1 Dec 2026) from the variant's SKU, which then still held Premium's SKU.
+// Variants are read 250 at a time (Shopify's page size) until all are read: Shopify allows up to
+// 2,048 per product and Premium has styles with more than 250 (5000: 317, 1717: 358).
 async function findProductByStyle(admin, style, locationId) {
-  const data = await gql(
-    admin,
-    `#graphql
-    query PremiumFindProduct($identifier: ProductIdentifierInput!, $locationId: ID!, $first: Int!) {
-      productByIdentifier(identifier: $identifier) {
-        id
-        templateSuffix
-        media(first: 30) { nodes { ... on MediaImage { image { url } } } }
-        variants(first: $first) {
-          pageInfo { hasNextPage }
-          nodes {
-            id
-            sku
-            premiumSku: metafield(namespace: "premium", key: "sku") { value }
-            inventoryItem {
+  let product = null;
+  const variantNodes = [];
+  let after = null;
+  do {
+    const data = await gql(
+      admin,
+      `#graphql
+      query PremiumFindProduct($identifier: ProductIdentifierInput!, $locationId: ID!, $first: Int!, $after: String) {
+        productByIdentifier(identifier: $identifier) {
+          id
+          templateSuffix
+          media(first: 30) { nodes { ... on MediaImage { image { url } } } }
+          variants(first: $first, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
               id
-              inventoryLevel(locationId: $locationId) {
-                quantities(names: ["available"]) { quantity }
+              sku
+              selectedOptions { name value }
+              premiumSku: metafield(namespace: "premium", key: "sku") { value }
+              inventoryItem {
+                id
+                inventoryLevel(locationId: $locationId) {
+                  quantities(names: ["available"]) { quantity }
+                }
               }
             }
           }
         }
-      }
-    }`,
-    {
-      identifier: { customId: { ...STYLE_METAFIELD, value: style } },
-      locationId,
-      first: MAX_VARIANTS_PER_PAGE,
-    },
-  );
-  const product = data.productByIdentifier;
-  if (!product) return null;
-  if (product.variants.pageInfo.hasNextPage) {
-    throw new Error(
-      `Style ${style} has more than ${MAX_VARIANTS_PER_PAGE} variants in Shopify – not supported yet`,
+      }`,
+      {
+        identifier: { customId: { ...STYLE_METAFIELD, value: style } },
+        locationId,
+        first: MAX_VARIANTS_PER_PAGE,
+        after,
+      },
     );
-  }
+    if (!data.productByIdentifier) return null;
+    product = data.productByIdentifier;
+    variantNodes.push(...product.variants.nodes);
+    after = product.variants.pageInfo.hasNextPage ? product.variants.pageInfo.endCursor : null;
+  } while (after);
   return {
     id: product.id,
     templateSuffix: product.templateSuffix || null,
     galleryUrls: product.media.nodes.map((m) => m?.image?.url).filter(Boolean), // product photos now
-    variants: product.variants.nodes.map((v) => ({
+    variants: variantNodes.map((v) => ({
       id: v.id,
+      hasPremiumSku: Boolean(v.premiumSku?.value),
+      selectedOptions: v.selectedOptions ?? [],
       sku: v.premiumSku?.value || v.sku,
       inventoryItemId: v.inventoryItem?.id,
       // null = not stocked at the stock location yet
@@ -260,10 +269,7 @@ async function productSet(admin, input, productId) {
     `#graphql
     mutation PremiumProductSet($input: ProductSetInput!, $identifier: ProductSetIdentifiers) {
       productSet(input: $input, identifier: $identifier, synchronous: true) {
-        product {
-          id
-          variants(first: 250) { nodes { id sku selectedOptions { name value } inventoryItem { id } } }
-        }
+        product { id }
         userErrors { field message code }
       }
     }`,
@@ -271,6 +277,33 @@ async function productSet(admin, input, productId) {
   );
   throwUserErrors("Shopify refused the product", data.productSet.userErrors);
   return data.productSet.product;
+}
+
+// Every variant of a product, 250 per page (before 10 Dec 2026 only the first 250 were read
+// after saving, so variants 251+ of 5000/1717 never got their premium.sku and were not synced).
+async function allVariants(admin, productId) {
+  const nodes = [];
+  let after = null;
+  do {
+    const data = await gql(
+      admin,
+      `#graphql
+      query PremiumProductVariants($id: ID!, $first: Int!, $after: String) {
+        product(id: $id) {
+          variants(first: $first, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes { id sku selectedOptions { name value } inventoryItem { id } }
+          }
+        }
+      }`,
+      { id: productId, first: MAX_VARIANTS_PER_PAGE, after },
+    );
+    const page = data.product?.variants;
+    if (!page) break;
+    nodes.push(...page.nodes);
+    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+  } while (after);
+  return nodes;
 }
 
 // Supplier stock is the truth, so we overwrite (changeFromQuantity: null = no compare check).
@@ -481,6 +514,19 @@ async function importOneStyle(
   });
   const existing = await findProductByStyle(admin, styleRow.style, locationId);
 
+  // Self-repair: variants whose premium.sku was never saved are linked by Colour + Size
+  // (see linkVariantsByOptions). buildProductSetInput is pure, so calling it here only reads.
+  if (existing) {
+    const { premiumSkuByOptions: byOptions } = buildProductSetInput({
+      style: { ...styleRow, shopifyProductId: existing.id },
+      variants: variants.map((v) => ({ ...v, shopifyVariantId: null })),
+      pricing,
+      locationId,
+      productId: existing.id,
+    });
+    existing.variants = linkVariantsByOptions(existing.variants, byOptions).variants;
+  }
+
   // productSet deletes any variant missing from the list we send. If Shopify has variants
   // we don't manage (added by hand), stop instead of deleting them.
   // (existing.variants[].sku is Premium's SKU: see findProductByStyle)
@@ -548,6 +594,7 @@ async function importOneStyle(
   }
 
   const product = await productSet(admin, input, existing?.id ?? null);
+  const shopifyVariants = await allVariants(admin, product.id);
 
   // Every variant's SKU is the style code, so tell them apart by Colour + Size, then store
   // Premium's SKU in the hidden premium.sku field (the hourly sync and the next import use it).
@@ -559,7 +606,7 @@ async function importOneStyle(
     );
   };
   const shopifyBySku = new Map();
-  for (const v of product.variants.nodes) {
+  for (const v of shopifyVariants) {
     const sku = premiumSkuOf(v);
     if (sku) shopifyBySku.set(sku, v);
   }
@@ -653,7 +700,7 @@ async function importOneStyle(
       await assignShippingProfile(
         admin,
         shippingProfileId,
-        product.variants.nodes.map((v) => v.id),
+        shopifyVariants.map((v) => v.id),
       );
     } catch (error) {
       notes.push(error.message);

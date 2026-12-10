@@ -25,6 +25,11 @@ export const STYLE_METAFIELD_TYPE = "id";
 const COLOUR = "Colour";
 const SIZE = "Size";
 
+// Shopify trims option names it saves (" Safety Yellow / Black" → "Safety Yellow / Black",
+// R482X; "White / Black Mesh " → UC25600), so colour names are tidied the same way BEFORE
+// sending: otherwise the variants can't be matched back to their Premium SKU (10 Dec 2026).
+export const tidyName = (value) => String(value ?? "").trim().replace(/\s+/g, " ");
+
 // sku → details that only live in the raw Premium JSON (colour code, barcode, image)
 function skuDetailsFromRaw(raw) {
   const details = new Map();
@@ -33,7 +38,7 @@ function skuDetailsFromRaw(raw) {
       if (!size?.sku) continue;
       details.set(String(size.sku).trim(), {
         colourCode: colour.name || "",
-        colourName: colour.description || colour.name || "",
+        colourName: tidyName(colour.description || colour.name || ""),
         barcode: size.barcode ? String(size.barcode).trim() : "",
         image: cleanPhotoUrls(colour.images)[0] || null,
       });
@@ -47,7 +52,7 @@ function orderFromRaw(raw) {
   const colours = [];
   const sizes = [];
   for (const colour of raw?.colours ?? []) {
-    const name = colour.description || colour.name;
+    const name = tidyName(colour.description || colour.name);
     if (name && !colours.includes(name)) colours.push(name);
     for (const size of colour.sizes ?? []) {
       if (size?.size && !sizes.includes(String(size.size))) sizes.push(String(size.size));
@@ -155,13 +160,13 @@ export function buildProductSetInput({
   const codesPerName = new Map();
   for (const v of variants) {
     const d = details.get(v.sku);
-    const name = d?.colourName || v.colour;
+    const name = d?.colourName || tidyName(v.colour);
     if (!codesPerName.has(name)) codesPerName.set(name, new Set());
     codesPerName.get(name).add(d?.colourCode || "");
   }
   const baseLabel = (v) => {
     const d = details.get(v.sku);
-    const name = d?.colourName || v.colour;
+    const name = d?.colourName || tidyName(v.colour);
     return codesPerName.get(name).size > 1 && d?.colourCode ? `${name} (${d.colourCode})` : name;
   };
   const colourLabel = clashFreeColourLabels(variants, baseLabel);
@@ -169,13 +174,13 @@ export function buildProductSetInput({
   // Every SKU we know, discontinued ones included (missing ones would be DELETED by Shopify).
   const rows = [...variants].sort(
     (a, b) =>
-      sortBy(order.colours)(details.get(a.sku)?.colourName || a.colour, details.get(b.sku)?.colourName || b.colour) ||
+      sortBy(order.colours)(details.get(a.sku)?.colourName || tidyName(a.colour), details.get(b.sku)?.colourName || tidyName(b.colour)) ||
       sortBy(order.sizes)(a.size, b.size),
   );
 
   // Sizes as Premium's website shows them (women's "LS" → "S"); Premium's code stays in premium.sku
   const labels = sizeLabels([...order.sizes, ...rows.map((v) => v.size)]);
-  const sizeLabel = (v) => labels.get(String(v.size).trim()) ?? v.size;
+  const sizeLabel = (v) => labels.get(String(v.size).trim()) ?? tidyName(v.size);
 
   const seen = new Set();
   const premiumSkuByOptions = new Map();
@@ -262,6 +267,34 @@ export function productTitle(style, raw = {}) {
   const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const stripped = full.replace(new RegExp(`^${escaped}\\s*[-–:]?\\s+`, "i"), "").trim();
   return stripped || full;
+}
+
+/**
+ * Self-repair (10 Dec 2026): a Shopify variant whose hidden premium.sku was never saved (variants
+ * 251+ of 5000/1717; R482X/UC25600 colour names with a stray space) is linked to its Premium SKU
+ * when its Colour + Size match exactly one Premium SKU that no other variant has. Variants that
+ * match nothing (added by hand) are left unlinked, so the import still stops for them.
+ * @param {object[]} shopifyVariants   [{ id, sku, hasPremiumSku, selectedOptions }] from Shopify
+ *                                     (sku = premium.sku if set, else the variant's own SKU)
+ * @param {Map} premiumSkuByOptions    "Colour|Size" → Premium SKU (from buildProductSetInput)
+ * @returns {{ variants: object[], repaired: number }}
+ */
+export function linkVariantsByOptions(shopifyVariants, premiumSkuByOptions) {
+  const premiumSkus = new Set(premiumSkuByOptions.values());
+  // already linked: premium.sku set, or (products from before F1) the SKU still is Premium's
+  const isLinked = (v) => v.hasPremiumSku || premiumSkus.has(v.sku);
+  const taken = new Set(shopifyVariants.filter(isLinked).map((v) => v.sku));
+  let repaired = 0;
+  const variants = shopifyVariants.map((v) => {
+    if (isLinked(v)) return v;
+    const option = (name) => tidyName(v.selectedOptions?.find((o) => o.name === name)?.value);
+    const sku = premiumSkuByOptions.get(`${option(COLOUR)}|${option(SIZE)}`);
+    if (!sku || taken.has(sku)) return v;
+    taken.add(sku);
+    repaired++;
+    return { ...v, sku };
+  });
+  return { variants, repaired };
 }
 
 // The product gallery gets only Premium's general ("hero") photos, like the live AS Colour

@@ -1,7 +1,7 @@
 // Run with:  node --test app/lib/premium-product.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildProductSetInput, PREMIUM_TAG } from "./premium-product.js";
+import { buildProductSetInput, PREMIUM_TAG, linkVariantsByOptions } from "./premium-product.js";
 
 const raw = {
   style: "TEST1",
@@ -200,4 +200,41 @@ test("no hero photos: the gallery falls back to the first colour photo", () => {
 
 test("a style with no SKUs is refused", () => {
   assert.throws(() => buildProductSetInput({ style, variants: [] }));
+});
+
+// 10 Dec 2026: R482X " Safety Yellow / Black", UC25600 "White / Black Mesh " — Shopify trims
+// option names, so we must send them trimmed or the variants can't be matched back.
+test("colour names with stray spaces are tidied, so they match what Shopify saves", () => {
+  const spaced = JSON.parse(JSON.stringify(raw));
+  spaced.colours[0].description = " Safety  Yellow / Black ";
+  const spacedStyle = { ...style, rawJson: JSON.stringify(spaced) };
+  const { input, premiumSkuByOptions } = buildProductSetInput({ style: spacedStyle, variants: rows, locationId: LOCATION });
+  assert.deepEqual(input.productOptions[0].values.map((v) => v.name), ["Safety Yellow / Black", "White"]);
+  assert.equal(premiumSkuByOptions.get("Safety Yellow / Black|S"), "ATEST1BL-S");
+  // a saved row with spaces (no raw colour) is tidied too
+  const noRaw = { ...style, rawJson: null };
+  const r = buildProductSetInput({ style: noRaw, variants: [{ ...rows[0], colour: " White " }], locationId: LOCATION });
+  assert.equal(r.premiumSkuByOptions.get("White|S"), "ATEST1WH-S");
+});
+
+test("self-repair: unlinked variants are linked by Colour + Size; hand-added ones are not", () => {
+  const byOptions = new Map([
+    ["Black|S", "ATEST1BL-S"],
+    ["Black|M", "ATEST1BL-M"],
+    ["White|S", "ATEST1WH-S"],
+  ]);
+  const opts = (c, s) => [{ name: "Colour", value: c }, { name: "Size", value: s }];
+  const shopify = [
+    { id: "V1", sku: "ATEST1BL-S", hasPremiumSku: true, selectedOptions: opts("Black", "S") }, // fine
+    { id: "V2", sku: "TEST1", hasPremiumSku: false, selectedOptions: opts("Black", "M") }, // premium.sku never saved
+    { id: "V3", sku: "ATEST1WH-S", hasPremiumSku: false, selectedOptions: opts("White", "S") }, // before F1: SKU is Premium's
+    { id: "V4", sku: "TEST1", hasPremiumSku: false, selectedOptions: opts("Red", "S") }, // added by hand
+    { id: "V5", sku: "TEST1", hasPremiumSku: false, selectedOptions: opts("Black", "S") }, // same options as V1: not taken twice
+  ];
+  const { variants, repaired } = linkVariantsByOptions(shopify, byOptions);
+  assert.equal(repaired, 1);
+  assert.deepEqual(variants.map((v) => v.sku), ["ATEST1BL-S", "ATEST1BL-M", "ATEST1WH-S", "TEST1", "TEST1"]);
+  // the import's "variants this app doesn't manage" check still finds V4 and V5
+  const ours = new Set(byOptions.values());
+  assert.deepEqual(variants.filter((v) => !ours.has(v.sku)).map((v) => v.id), ["V4", "V5"]);
 });

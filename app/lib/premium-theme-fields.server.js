@@ -315,6 +315,7 @@ export async function fillThemeFields(admin, { productId, raw, status, refresh =
         shortDescription: metafield(namespace: "custom", key: "short_description") { value }
         paperQuality: metafield(namespace: "custom", key: "paper_quality") { value }
         variants(first: 250) {
+          pageInfo { hasNextPage endCursor }
           nodes {
             id
             sku
@@ -328,6 +329,30 @@ export async function fillThemeFields(admin, { productId, raw, status, refresh =
   );
   const product = data.product;
   if (!product) throw new Error(`Product ${productId} not found for theme fields`);
+  // More than 250 variants (5000, 1717): read the rest, 250 per page
+  let page = product.variants.pageInfo;
+  while (page.hasNextPage) {
+    const more = await gql(
+      admin,
+      `#graphql
+      query PremiumThemeFieldVariants($id: ID!, $after: String) {
+        product(id: $id) {
+          variants(first: 250, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              id
+              sku
+              premiumSku: metafield(namespace: "premium", key: "sku") { value }
+              variantImages: metafield(namespace: "custom", key: "variant_images") { value }
+            }
+          }
+        }
+      }`,
+      { id: productId, after: page.endCursor },
+    );
+    product.variants.nodes.push(...more.product.variants.nodes);
+    page = more.product.variants.pageInfo;
+  }
 
   const result = { specifications: "kept (set by staff)", paperQuality: "kept", shortDescription: "kept", variantImages: 0, filesUploaded: 0 };
   const metafields = [];
