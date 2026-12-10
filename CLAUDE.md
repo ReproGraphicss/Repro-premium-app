@@ -216,6 +216,24 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   GBM0012 photo URLs have spaces (pending). Trends feature gap list given to Farhan 4 Dec 2026:
   pending Check issues/repair, per-product markup, quote-only products, default status setting,
   markets, corporate pack (?), delete from Shopify (needs OK).
+- **Template decided by Farhan (10 Dec 2026): Premium products use `tees-polos` (shared with
+  AS Colour), no copy for now.** Nothing changes on live. Shared means: edits to that template
+  in the theme editor, or to its section/JS, change AS Colour AND Premium pages. A separate copy
+  (`premium-apparel`, ~1 h, keep class/data names and add it to `header.liquid`'s sticky-header
+  `when` list) only when Premium pages must behave differently (e.g. out of stock → Get A Quote).
+  A trial copy was made on the dev theme and removed again the same day. Catalogue sheet:
+  `docs/premium-apparel-catalogue.xlsx` (495 styles: 404 import, ACCTIEWOV partly ($0 SKU),
+  90 not: 3 services with no price, 15 `_`/space codes (mostly PremSub), 72 with no SKUs).
+- **Photo links fix (10 Dec 2026), `app/lib/premium-photos.js` (+tests):** Premium's file names
+  can contain spaces; their feed splits hero links at the spaces (5000B, GBM0012), leaves spaces
+  in colour links ("File URL is invalid") and lists bare `live2/` folder links (UFlex caps).
+  `cleanPhotoUrls` joins split pieces with a space, drops folder links, writes spaces as `%20`
+  (apostrophe stays: `%27` gives 404 on Premium's image server). `photoStem` = shared name
+  compare for galleryChanged/matchFiles (Shopify renames spaces); `photoSearchPrefix` = safe
+  Files search. Colour photos Premium's image server answers 404 for are skipped (HEAD check,
+  image server only, never the API). Whole catalogue checked: 7 links changed, all 200 except
+  GBM0012's white single (missing at Premium). $0-price fix NOT built (Farhan, 10 Dec 2026):
+  the 91 non-importable styles are not garments; a $0 SKU fails safely and shows in red.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

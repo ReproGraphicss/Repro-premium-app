@@ -1,4 +1,5 @@
 // Small display helpers shared by the admin pages. Pure functions (safe in the browser).
+import { cleanPhotoUrls } from "./premium-photos.js";
 
 // Dates in New Zealand time, so the server and the browser always print the same text.
 export function nzDateTime(value) {
@@ -68,7 +69,11 @@ export const STATUS_BADGE = {
 export function stylePhoto(rawJson) {
   try {
     const raw = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
-    return raw?.hero?.[0] || raw?.colours?.find((c) => c.images?.length)?.images?.[0] || null;
+    return (
+      cleanPhotoUrls(raw?.hero)[0] ||
+      (raw?.colours ?? []).flatMap((c) => cleanPhotoUrls(c.images))[0] ||
+      null
+    );
   } catch {
     return null;
   }

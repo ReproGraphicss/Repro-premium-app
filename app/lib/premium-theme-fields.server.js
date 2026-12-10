@@ -24,9 +24,9 @@ import {
   featuresRichText,
   paperQualityText,
   colourPhotos,
-  fileStem,
   matchFiles,
 } from "./premium-theme-fields.js";
+import { photoSearchPrefix } from "./premium-photos.js";
 
 export const DEV_SHOP = "repro-premium-apparel-dev.myshopify.com";
 const BRANDING_TYPE = "branding_options";
@@ -237,7 +237,8 @@ async function setMetafields(admin, metafields) {
 // Finds Shopify Files already uploaded for these Premium photo URLs (by file name).
 async function findFiles(admin, urls) {
   const found = new Map();
-  const names = [...new Set(urls.map(fileStem).filter(Boolean))];
+  // Search by the safe start of each name (names with spaces are matched exactly afterwards)
+  const names = [...new Set(urls.map(photoSearchPrefix).filter(Boolean))];
   for (let i = 0; i < names.length; i += 20) {
     // "_*" also finds names Shopify made unique, e.g. 101CVC_101CVCBL_A1_3f2a.jpg
     const query = names
@@ -256,6 +257,18 @@ async function findFiles(admin, urls) {
     for (const [url, id] of matchFiles(urls, files)) found.set(url, id);
   }
   return found;
+}
+
+// Does Premium's image server have this photo? Only a clear "not found" (404/410) counts as
+// missing; a slow or failed check lets Shopify try anyway. HEAD = ask without downloading.
+// (Premium's image server, not Premium's API: no token, nothing written.)
+async function photoExists(url) {
+  try {
+    const res = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(10000) });
+    return res.status !== 404 && res.status !== 410;
+  } catch {
+    return true;
+  }
 }
 
 // Uploads Premium photos to Shopify Files (NOT to the product gallery). Returns url → file id.
@@ -391,9 +404,14 @@ export async function fillThemeFields(admin, { productId, raw, status, refresh =
         if (!fileIds.has(url)) missing.push({ url, alt: `${product.title} – ${c.colour}` });
       }
     }
-    if (missing.length) {
-      for (const [url, id] of await createFiles(admin, missing)) fileIds.set(url, id);
-      result.filesUploaded = missing.length;
+    // Photos Premium lists but its image server doesn't have (e.g. GBM0012's white single)
+    // are left out instead of becoming broken files in Shopify.
+    const exists = await Promise.all(missing.map((m) => photoExists(m.url)));
+    const upload = missing.filter((_, n) => exists[n]);
+    result.photosMissingAtPremium = missing.length - upload.length;
+    if (upload.length) {
+      for (const [url, id] of await createFiles(admin, upload)) fileIds.set(url, id);
+      result.filesUploaded = upload.length;
     }
     for (const c of todo) {
       const ids = c.urls.map((u) => fileIds.get(u)).filter(Boolean);

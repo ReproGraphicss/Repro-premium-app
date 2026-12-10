@@ -15,6 +15,7 @@
 // the hidden premium.sku variant field. Cost goes only on the inventory item (admin-only).
 import { calculatePrice, DEFAULT_PERCENT, DEFAULT_RULE } from "./premium-pricing.js";
 import { PREMIUM_TAG, VENDOR, sizeLabels, productHandle, productTags } from "./premium-naming.js";
+import { cleanPhotoUrls } from "./premium-photos.js";
 
 export { PREMIUM_TAG };
 export const STYLE_METAFIELD = { namespace: "premium", key: "style" };
@@ -34,7 +35,7 @@ function skuDetailsFromRaw(raw) {
         colourCode: colour.name || "",
         colourName: colour.description || colour.name || "",
         barcode: size.barcode ? String(size.barcode).trim() : "",
-        image: colour.images?.[0] || null,
+        image: cleanPhotoUrls(colour.images)[0] || null,
       });
     }
   }
@@ -266,10 +267,11 @@ export function productTitle(style, raw = {}) {
 // The product gallery gets only Premium's general ("hero") photos, like the live AS Colour
 // products. Colour photos are linked per colour via custom.variant_images instead.
 // A style without hero photos falls back to the first photo of its first colour.
+// Links are cleaned first (premium-photos.js: split names joined, spaces → %20).
 export function imageFiles(raw, style) {
-  let urls = unique((raw.hero ?? []).filter(Boolean));
+  let urls = cleanPhotoUrls(raw.hero);
   if (!urls.length) {
-    const first = (raw.colours ?? []).flatMap((c) => c.images ?? []).find(Boolean);
+    const first = (raw.colours ?? []).flatMap((c) => cleanPhotoUrls(c.images))[0];
     if (first) urls = [first];
   }
   const alt = productTitle(style, raw);

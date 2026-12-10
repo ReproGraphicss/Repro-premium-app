@@ -13,6 +13,7 @@
 
 import { sizeLabels } from "./premium-naming.js";
 import { turnaroundText } from "./premium-extras.js";
+import { cleanPhotoUrls, photoStem } from "./premium-photos.js";
 
 export const SPEC_TYPE = "specifications";
 export const FIELD = {
@@ -116,9 +117,9 @@ export function featuresRichText(raw) {
 // ---------- colour photos ----------
 
 // "https://ik.imagekit.io/x/101CVC_101CVCBL_A1.jpg?tr=1" → "101cvc_101cvcbl_a1"
+// Same rule as the gallery check, so names with spaces still match Shopify's copy.
 export function fileStem(url) {
-  const last = String(url ?? "").split("?")[0].split("#")[0].split("/").pop() || "";
-  return decodeURIComponent(last).replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+  return photoStem(url);
 }
 
 // One entry per colour: the SKU of its FIRST size (Premium's order) and its photo URLs.
@@ -127,7 +128,7 @@ export function colourPhotos(raw) {
   const result = [];
   for (const colour of raw?.colours ?? []) {
     const firstSku = (colour.sizes ?? []).map((s) => String(s?.sku ?? "").trim()).find(Boolean);
-    const urls = [...new Set((colour.images ?? []).filter(Boolean))];
+    const urls = cleanPhotoUrls(colour.images);
     if (firstSku && urls.length) result.push({ colour: colour.description || colour.name || "", firstSku, urls });
   }
   return result;

@@ -6,6 +6,8 @@
 //                          small batches because Hostinger stops a request after 120 s and puts
 //                          the app to sleep after 5 quiet minutes)
 
+import { photoStem } from "./premium-photos.js";
+
 export const CATALOG_BATCH = 10; // styles per catalog run (~5 s each)
 export const REFRESH_AFTER_HOURS = 24;
 
@@ -23,14 +25,8 @@ export function pickCatalogBatch(styles, now = new Date(), limit = CATALOG_BATCH
   return [...pending, ...fetched, ...stale].slice(0, limit).map((s) => s.style);
 }
 
-// "photo-name" without folders, query string or extension, lower case
-const stem = (url) =>
-  String(url ?? "")
-    .split("?")[0]
-    .split("/")
-    .pop()
-    .replace(/\.[a-z0-9]+$/i, "")
-    .toLowerCase();
+// "photo_name" without folders, query string or extension (premium-photos.js)
+const stem = photoStem;
 
 // Did Premium's gallery photos change compared to the product's current gallery?
 // Shopify may add a suffix to file names ("102_hero_a1_3f2a"), so a gallery file counts as the
