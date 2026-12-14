@@ -24,7 +24,11 @@ import { styleDetails } from "../lib/premium-activity";
 import { calculatePrice } from "../lib/premium-pricing";
 import { productTitle } from "../lib/premium-product";
 import { nzDateTime, STATUS_BADGE, stylePhoto } from "../lib/admin-format";
-import { parseStoreStatus, variantDetails } from "../lib/premium-products";
+import {
+  parseStoreStatus,
+  sortBySearch,
+  variantDetails,
+} from "../lib/premium-products";
 import {
   publishStylesToOnlineStore,
   readProductStatuses,
@@ -96,12 +100,31 @@ export const loader = async ({ request }) => {
   const total = await prisma.premiumStyle.count({ where });
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(requestedPage, pages);
-  const styles = await prisma.premiumStyle.findMany({
-    where,
-    orderBy: SORTS[sort][1],
-    skip: (page - 1) * PAGE_SIZE,
-    take: PAGE_SIZE,
-  });
+  let styles;
+  if (q) {
+    // Searching: rank ALL matches by relevance (exact code first), then page.
+    // Only id + style are read for the ranking, so this stays light.
+    const matches = await prisma.premiumStyle.findMany({
+      where,
+      orderBy: SORTS[sort][1],
+      select: { id: true, style: true },
+    });
+    const pageIds = sortBySearch(matches, q)
+      .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+      .map((m) => m.id);
+    const rows = await prisma.premiumStyle.findMany({
+      where: { id: { in: pageIds } },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    styles = pageIds.map((id) => byId.get(id)).filter(Boolean);
+  } else {
+    styles = await prisma.premiumStyle.findMany({
+      where,
+      orderBy: SORTS[sort][1],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    });
+  }
 
   // Per-row details from the saved SKUs (only for the 25 rows on this page)
   const settings = await prisma.premiumSettings.findUnique({ where: { shop } });

@@ -1,7 +1,12 @@
 // Run with:  node --test app/lib/premium-products.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseStoreStatus, variantDetails } from "./premium-products.js";
+import {
+  parseStoreStatus,
+  searchRank,
+  sortBySearch,
+  variantDetails,
+} from "./premium-products.js";
 
 test("store status: only Active or Draft", () => {
   assert.equal(parseStoreStatus("active"), "ACTIVE");
@@ -69,4 +74,26 @@ test("variant details: a bad cost gives no price instead of an error", () => {
     { sku: "z", colour: "Red", size: "M", cost: "0", stock: 1 },
   ]);
   assert.equal(g.sizes[0].price, null);
+});
+
+test("search: exact code, then starts with, then contains, then title only", () => {
+  // Order as the database gave it (Recently updated), like the 5000 screenshot.
+  const rows = [
+    { style: "75000", title: "Gildan Hammer Heavyweight Adult T-Shirt" },
+    { style: "65000L", title: "Gildan Softstyle Ladies Midweight T-Shirt" },
+    { style: "65000B", title: "Gildan Softstyle Youth Midweight T-Shirt" },
+    { style: "65000", title: "Gildan Softstyle Adult Midweight T-Shirt" },
+    { style: "5000L", title: "Gildan Heavy Cotton Ladies' T-Shirt" },
+    { style: "5000", title: "Gildan Heavy Cotton Adult T-Shirt" },
+    { style: "5000B", title: "Gildan Heavy Cotton Youth T-Shirt" },
+  ];
+  assert.deepEqual(
+    sortBySearch(rows, "5000").map((r) => r.style),
+    ["5000", "5000L", "5000B", "75000", "65000L", "65000B", "65000"],
+  );
+  assert.equal(searchRank({ style: "102" }, " 102 "), 0);
+  assert.equal(searchRank({ style: "101CVC" }, "101cvc"), 0);
+  assert.equal(searchRank({ style: "1301", title: "Tee" }, "tee"), 3);
+  // No search: order unchanged.
+  assert.deepEqual(sortBySearch(rows, ""), rows);
 });

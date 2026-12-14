@@ -73,3 +73,25 @@ export function variantDetails(variants, pricing = {}) {
       ),
     }));
 }
+
+// Search relevance for the styles page: exact style code first, then codes that
+// start with the search, then codes that contain it, then title-only matches.
+// Lower = more relevant.
+export function searchRank(row, q) {
+  const code = String(row.style ?? "").toUpperCase();
+  const Q = String(q ?? "").trim().toUpperCase();
+  if (!Q) return 0;
+  if (code === Q) return 0;
+  if (code.startsWith(Q)) return 1;
+  if (code.includes(Q)) return 2;
+  return 3;
+}
+
+// Stable sort by relevance: rows with the same rank keep their order (the
+// sort staff picked, e.g. Recently updated).
+export function sortBySearch(rows, q) {
+  return rows
+    .map((row, i) => ({ row, i, rank: searchRank(row, q) }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map((x) => x.row);
+}
