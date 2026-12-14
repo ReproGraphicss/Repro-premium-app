@@ -504,6 +504,80 @@ function Modal({
   );
 }
 
+// Check issues pop-up (like Trends' SyncAuditModal): summary, then one line per problem.
+// Repairable ones are ticked; "Manual review" ones can't be ticked (a re-import can't fix them safely).
+function AuditModal({ audit, ticks, setTicks, busy, onClose, onRepair }) {
+  const repairable = audit.issues.filter((i) => i.action === "repair").map((i) => i.style);
+  const allTicked = repairable.length > 0 && repairable.every((s) => ticks.includes(s));
+  const toggle = (style, on) =>
+    setTicks((t) => (on ? [...new Set([...t, style])] : t.filter((s) => s !== style)));
+  return (
+    <Modal title="Check issues" eyebrow="Shopify check" onClose={onClose} wide>
+      <div className="pa-audit__summary">
+        <div><span>Styles checked</span><strong>{audit.checked}</strong></div>
+        <div><span>Premium products in Shopify</span><strong>{audit.inShopify}</strong></div>
+        <div><span>Correct</span><strong>{audit.healthy}</strong></div>
+        <div className={audit.issues.length ? "is-warning" : "is-healthy"}>
+          <span>Need attention</span><strong>{audit.issues.length}</strong>
+        </div>
+      </div>
+      {audit.issues.length ? (
+        <>
+          <p className="pa-confirm-copy">
+            Repair fetches the ticked styles from Premium again and re-imports them, one at a
+            time. Nothing is deleted, and Shopify is checked again when it finishes. Keep this
+            tab open while it runs.
+          </p>
+          <label className="pa-audit__all">
+            <input
+              type="checkbox"
+              checked={allTicked}
+              disabled={!repairable.length || busy}
+              onChange={(e) => setTicks(e.target.checked ? repairable : [])}
+            />
+            <strong>Tick all repairable ({repairable.length})</strong>
+            <s-badge tone="warning">{ticks.length} ticked</s-badge>
+          </label>
+          <div className="pa-audit__list">
+            {audit.issues.map((i) => (
+              <label key={i.key} className={`pa-audit__item${i.action === "repair" ? "" : " is-disabled"}`}>
+                <input
+                  type="checkbox"
+                  disabled={i.action !== "repair" || busy}
+                  checked={ticks.includes(i.style)}
+                  onChange={(e) => toggle(i.style, e.target.checked)}
+                />
+                <span className="pa-code">{i.style}</span>
+                <span className="pa-audit__copy">
+                  <strong>{i.title}</strong>
+                  <small>{i.reasons.join(" · ")}</small>
+                </span>
+                <span className="pa-badge-keep">
+                  <s-badge tone={i.action === "repair" ? "critical" : "info"}>{i.label}</s-badge>
+                </span>
+              </label>
+            ))}
+          </div>
+        </>
+      ) : (
+        <s-banner tone="success">{audit.message}</s-banner>
+      )}
+      <div className="pa-modal-actions">
+        <s-button onClick={onClose}>Close</s-button>
+        {audit.issues.length ? (
+          <s-button
+            variant="primary"
+            disabled={!ticks.length || busy || undefined}
+            onClick={() => onRepair(ticks)}
+          >
+            Repair ticked ({ticks.length})
+          </s-button>
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
 // Variant details pop-up (like Trends' "Details"): colours × sizes with stock and prices
 function DetailsModal({ row, markup, onClose }) {
   return (
@@ -627,26 +701,59 @@ export default function PremiumStylesPage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [run]);
 
-  const importAll = async () => {
+  // JSON calls to app.import-one.jsx (Import all, Check issues, Repair)
+  const post = async (fields) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+    const response = await fetch("/app/import-one", {
+      method: "POST",
+      body: fd,
+      headers: { Accept: "application/json" },
+    });
+    const type = response.headers.get("content-type") || "";
+    if (!type.includes("json"))
+      throw new Error(`The server did not answer (HTTP ${response.status})`);
+    return response.json();
+  };
+
+  // Check issues like Trends: read-only list in a pop-up; Repair = fetch + import the ticked ones
+  const [audit, setAudit] = useState(null);
+  const [auditTicks, setAuditTicks] = useState([]);
+  const [checking, setChecking] = useState(false);
+  const checkIssues = async () => {
+    setChecking(true);
+    setRunResult(null);
+    try {
+      const answer = await post({ intent: "audit" });
+      if (!answer.ok) setRunResult(answer);
+      else {
+        setAudit(answer.audit);
+        setAuditTicks(answer.audit.issues.filter((i) => i.action === "repair").map((i) => i.style));
+      }
+    } catch (error) {
+      setRunResult({ ok: false, message: error.message });
+    }
+    setChecking(false);
+  };
+  const repair = async (styles) => {
+    setAudit(null);
+    await importAll(styles);
+    await checkIssues(); // check again after the repair, like Trends
+  };
+
+  // repairStyles = list of style codes for Repair (fetch from Premium first); none = Import all
+  const importAll = async (repairStyles = null) => {
     setConfirm(null);
     setRunResult(null);
     stopRef.current = false;
-    const post = async (fields) => {
-      const fd = new FormData();
-      for (const [k, v] of Object.entries(fields)) fd.set(k, v);
-      const response = await fetch("/app/import-one", {
-        method: "POST",
-        body: fd,
-        headers: { Accept: "application/json" },
-      });
-      const type = response.headers.get("content-type") || "";
-      if (!type.includes("json"))
-        throw new Error(`The server did not answer (HTTP ${response.status})`);
-      return response.json();
-    };
+    const label = repairStyles ? "Repair" : "Import all";
     let start;
     try {
-      start = await post({ intent: "start" });
+      start = await post(
+        repairStyles
+          ? { intent: "start", styles: repairStyles.join(",") }
+          : { intent: "start" },
+      );
     } catch (error) {
       setRunResult({ ok: false, message: error.message });
       return;
@@ -655,7 +762,7 @@ export default function PremiumStylesPage() {
       setRunResult(start);
       return;
     }
-    const state = { total: start.styles.length, done: 0, created: 0, updated: 0, failed: 0, current: "" };
+    const state = { label, total: start.styles.length, done: 0, created: 0, updated: 0, failed: 0, current: "" };
     setRun({ ...state });
     let stopReason = "";
     for (const style of start.styles) {
@@ -666,7 +773,12 @@ export default function PremiumStylesPage() {
       state.current = style;
       setRun({ ...state });
       try {
-        const one = await post({ intent: "one", style, logId: start.logId });
+        const one = await post({
+          intent: "one",
+          style,
+          logId: start.logId,
+          fetch: repairStyles ? "1" : "0",
+        });
         if (one.stop) {
           stopReason = one.message;
           break;
@@ -687,17 +799,17 @@ export default function PremiumStylesPage() {
       const fin = await post({ intent: "finish", logId: start.logId, stopped: stopReason ? "1" : "0" });
       message = fin.message;
     } catch {
-      message = `Import all: ${state.created} created · ${state.updated} updated · ${state.failed} failed`;
+      message = `${label}: ${state.created} created · ${state.updated} updated · ${state.failed} failed`;
     }
     if (stopReason && stopReason !== "stopped") message = `${message} – stopped: ${stopReason}`;
-    if (state.done < state.total) message += ` · ${state.total - state.done} not done – click Import all again`;
+    if (state.done < state.total) message += ` · ${state.total - state.done} not done – click ${label} again`;
     setRun(null);
     setRunResult({ ok: state.failed === 0 && !stopReason, message });
     revalidator.revalidate();
   };
   const askImportAll = () =>
     setConfirm({
-      run: importAll,
+      run: () => importAll(),
       title: `Import all ${importable} styles to Shopify?`,
       body:
         `New styles are created and the ones already in Shopify are updated, one at a time (like Trends' Sync all). ` +
@@ -791,6 +903,15 @@ export default function PremiumStylesPage() {
       busyLabel: "Checking everything…",
       hint: "Re-send every stock level and price",
       disabled: imported === 0,
+    },
+    {
+      intent: "audit",
+      label: "Check issues",
+      busyLabel: "Checking Shopify…",
+      hint: "Find missing or wrongly linked products",
+      disabled: allCount === 0,
+      onClick: checkIssues,
+      loading: checking,
     },
   ];
   const metrics = [
@@ -890,11 +1011,11 @@ export default function PremiumStylesPage() {
                   <div key={a.intent} className="pa-pm__action">
                     <s-button
                       variant={a.variant}
-                      disabled={busy || a.disabled || undefined}
-                      loading={run ? true : undefined}
+                      disabled={busy || checking || a.disabled || undefined}
+                      loading={(a.intent === "audit" ? checking : run) || undefined}
                       onClick={a.onClick}
                     >
-                      {run ? a.busyLabel : a.label}
+                      {(a.intent === "audit" ? checking : run) ? a.busyLabel : a.label}
                     </s-button>
                     <small>{a.hint}</small>
                   </div>
@@ -918,7 +1039,7 @@ export default function PremiumStylesPage() {
               <div className="pa-progress" role="status" aria-live="polite">
                 <div className="pa-progress__top">
                   <strong>
-                    Importing to Shopify: {run.done} of {run.total} (
+                    {run.label === "Repair" ? "Repairing" : "Importing to Shopify"}: {run.done} of {run.total} (
                     {Math.round((run.done / Math.max(1, run.total)) * 100)}%)
                   </strong>
                   <s-button
@@ -1291,6 +1412,16 @@ export default function PremiumStylesPage() {
           row={detailsRow}
           markup={data.markup}
           onClose={() => setDetailsRow(null)}
+        />
+      ) : null}
+      {audit ? (
+        <AuditModal
+          audit={audit}
+          ticks={auditTicks}
+          setTicks={setAuditTicks}
+          busy={busy}
+          onClose={() => setAudit(null)}
+          onRepair={repair}
         />
       ) : null}
       {confirm ? (

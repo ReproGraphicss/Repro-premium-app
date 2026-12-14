@@ -5,9 +5,14 @@
 //   intent=start  → list of style codes to import + a new Activity run (logId)
 //   intent=one    → imports one style, adds it to that Activity run
 //   intent=finish → closes the Activity run with the totals
+//   intent=audit  → "Check issues" (read-only list of problems, premium-audit.server.js)
+// Repair (14 Dec 2026) = start with a list of styles + one with fetch=1: each style is fetched
+// from Premium again, then imported. Nothing is ever deleted.
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { importStylesToShopify } from "../lib/premium-import.server";
+import { fetchStylesFromPremium } from "../lib/premium.server";
+import { checkPremiumIssues } from "../lib/premium-audit.server";
 import {
   encodeDetails,
   parseDetails,
@@ -25,6 +30,38 @@ export const action = async ({ request }) => {
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
   const logId = String(form.get("logId") || "");
+
+  if (intent === "audit") {
+    try {
+      const audit = await checkPremiumIssues(admin, shop);
+      return reply({ ok: true, audit, message: audit.message });
+    } catch (error) {
+      return reply({ ok: false, message: `Check issues failed: ${error.message}` });
+    }
+  }
+
+  if (intent === "start" && form.get("styles")) {
+    // Repair: only the ticked styles that are in this store's list
+    const wanted = String(form.get("styles"))
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => STYLE_CODE.test(s));
+    const known = await prisma.premiumStyle.findMany({
+      where: { shop, style: { in: wanted } },
+      select: { style: true },
+    });
+    const styles = known.map((s) => s.style);
+    if (!styles.length) return reply({ ok: false, message: "Nothing to repair." });
+    const log = await prisma.premiumSyncLog.create({
+      data: {
+        shop,
+        job: "import",
+        checked: styles.length,
+        message: `Repair: started (${styles.length} styles)`,
+      },
+    });
+    return reply({ ok: true, logId: log.id, styles, label: "Repair" });
+  }
 
   if (intent === "start") {
     // Same order as the Import button: new (FETCHED) styles first, then the oldest imports
@@ -57,6 +94,16 @@ export const action = async ({ request }) => {
     if (!STYLE_CODE.test(style)) return reply({ ok: false, message: "Not a style code." }, 400);
     let result;
     try {
+      if (form.get("fetch") === "1") {
+        // Repair: fresh details from Premium first (fills a style whose details were never saved)
+        const fetched = await fetchStylesFromPremium(shop, [style]);
+        if (!fetched.fetched) {
+          const message = "Fetch from Premium failed – see the Problem text in the table";
+          const failed = { created: 0, updated: 0, failed: 1, items: [], failedItems: [{ style, message }] };
+          if (logId) await addToRun(shop, logId, failed);
+          return reply({ ok: false, style, outcome: "failed", message });
+        }
+      }
       result = await importStylesToShopify(admin, shop, [style]);
     } catch (error) {
       // A problem before the style itself (e.g. no token): stop the whole run
@@ -85,8 +132,9 @@ export const action = async ({ request }) => {
     const done = more
       ? `${log.updated} created or updated`
       : `${count("created")} created · ${count("updated")} updated`;
+    const label = log.message?.startsWith("Repair") ? "Repair" : "Import all";
     const message =
-      `Import all${stopped ? " (stopped)" : ""}: ${done} · ${log.failed} failed` +
+      `${label}${stopped ? " (stopped)" : ""}: ${done} · ${log.failed} failed` +
       (failedCodes.length
         ? ` (${failedCodes.slice(0, 15).join(", ")}${failedCodes.length > 15 ? "…" : ""} – see the Problem text in the table)`
         : "");
@@ -115,7 +163,7 @@ async function addToRun(shop, logId, result) {
         finishedAt: new Date(),
         updated: { increment: result.created + result.updated },
         failed: { increment: result.failed },
-        message: `Import all: ${done} of ${log.checked} done`,
+        message: `${log.message?.startsWith("Repair") ? "Repair" : "Import all"}: ${done} of ${log.checked} done`,
         details: encodeDetails([...items, ...added]),
       },
     });

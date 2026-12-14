@@ -243,6 +243,21 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   exact Colour + Size (one Premium SKU, not taken); hand-added variants still stop the import.
   To verify after deploy: import 5000, 1717, R482X, UC25600 → updated, no Problem; Full check
   SKU count up by ~185.
+- **Verified 14 Dec 2026:** import of 5000, 1717, R482X, UC25600, RF494 → "0 created · 5 updated ·
+  0 failed"; 5000 shows 317 variants with stock. Styles search now ranks by relevance
+  (`sortBySearch` in premium-products.js: exact code, starts with, contains, title only; the chosen
+  sort orders within each group). Catalog timer added in hPanel by Farhan as two jobs (`7 * * * *`
+  and `37 * * * *`), both ran.
+- **Check issues / Repair like Trends (14 Dec 2026):** styles page button "Check issues" (read-only):
+  `premium-audit.server.js` reads every vendor "Premium Apparel" product (premium.style, variantsCount,
+  100 per page) + saved links not found that way (`nodes(ids:)`); `buildPremiumAudit` (premium-audit.js,
+  tests) lists: Premium details not saved (2001CVC), not linked / link to a different or deleted
+  product, Shopify vs Premium variant count, SKUs not linked, last import failed → "Repair available";
+  unmanaged variants, 2+ products per style, Premium Apparel products not in the list, fetch failures
+  (FAKE999) → "Manual review" (can't be ticked). PENDING/REMOVED/DISCONTINUED are skipped. Repair =
+  Import all loop with the ticked styles (`start` + `styles`, `one` + `fetch=1` → fetch from Premium,
+  then import), Activity run "Repair: …", then checks again. Never deletes. Not yet run on the dev
+  store (local dev session expired, so the query was not tried locally).
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
