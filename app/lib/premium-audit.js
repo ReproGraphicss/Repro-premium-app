@@ -13,7 +13,10 @@ const UNMANAGED = /doesn't manage/i;
 // products:  Shopify products { id, title, status, style (premium.style value or null), variantsCount }
 //            = every product with vendor "Premium Apparel" + any saved product IDs looked up directly
 // missingIds: saved shopifyProductIds Shopify no longer has
-export function buildPremiumAudit({ rows, variants, products, missingIds = [] }) {
+// unfetched: styles with no saved Premium data (rawJson). A missing TITLE is not a problem:
+//            Premium has styles without a name (AT, PANTS, S450…); Shopify then uses the code.
+export function buildPremiumAudit({ rows, variants, products, missingIds = [], unfetched = [] }) {
+  const noData = new Set(unfetched);
   const byId = new Map(products.map((p) => [p.id, p]));
   const byStyle = new Map();
   for (const p of products) {
@@ -43,7 +46,7 @@ export function buildPremiumAudit({ rows, variants, products, missingIds = [] })
     }
 
     const counts = variants.get(row.style) ?? { total: 0, linked: 0 };
-    if (!row.title || counts.total === 0) reasons.push("Premium details not saved");
+    if (noData.has(row.style) || counts.total === 0) reasons.push("Premium details not saved");
 
     if (row.status === "IMPORTED") {
       const found = byStyle.get(row.style) ?? [];
@@ -114,7 +117,7 @@ function issue(row, reasons, action, label) {
   return {
     key: `style:${row.style}`,
     style: row.style,
-    title: row.title || "Details not fetched",
+    title: row.title || row.style,
     productId: row.shopifyProductId || null,
     reasons,
     action,

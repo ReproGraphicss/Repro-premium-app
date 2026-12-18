@@ -2814,3 +2814,6 @@ body.pa-is-changing-page .pa-shell {
     grid-column: 2;
   }
 }
+.pa-audit__result {
+  margin-bottom: 14px;
+}

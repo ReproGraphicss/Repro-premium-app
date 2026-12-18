@@ -178,7 +178,12 @@ export const loader = async ({ request }) => {
       .filter((p) => p != null);
     return {
       style: s.style,
-      title: s.title ? productTitle({ style: s.style, title: s.title }) : null,
+      // Premium has styles without a name (AT, PANTS…): show the code, like the Shopify title
+      title: s.title
+        ? productTitle({ style: s.style, title: s.title })
+        : s.rawJson
+          ? s.style
+          : null,
       status: s.status,
       problem: s.lastError,
       photo: stylePhoto(s.rawJson), // rawJson itself never goes to the browser
@@ -521,6 +526,16 @@ function AuditModal({ audit, ticks, setTicks, busy, onClose, onRepair }) {
           <span>Need attention</span><strong>{audit.issues.length}</strong>
         </div>
       </div>
+      {audit.lastRepair ? (
+        <div className="pa-audit__result">
+          <s-banner tone={audit.lastRepair.ok ? "success" : "warning"}>
+            {audit.lastRepair.message}
+            {audit.issues.length
+              ? " · The list below is the new check after the repair."
+              : ""}
+          </s-banner>
+        </div>
+      ) : null}
       {audit.issues.length ? (
         <>
           <p className="pa-confirm-copy">
@@ -720,14 +735,15 @@ export default function PremiumStylesPage() {
   const [audit, setAudit] = useState(null);
   const [auditTicks, setAuditTicks] = useState([]);
   const [checking, setChecking] = useState(false);
-  const checkIssues = async () => {
+  // lastRepair = the Repair result, shown at the top of the pop-up when it opens again
+  const checkIssues = async (lastRepair = null) => {
     setChecking(true);
-    setRunResult(null);
+    if (!lastRepair) setRunResult(null);
     try {
       const answer = await post({ intent: "audit" });
       if (!answer.ok) setRunResult(answer);
       else {
-        setAudit(answer.audit);
+        setAudit({ ...answer.audit, lastRepair });
         setAuditTicks(answer.audit.issues.filter((i) => i.action === "repair").map((i) => i.style));
       }
     } catch (error) {
@@ -737,8 +753,8 @@ export default function PremiumStylesPage() {
   };
   const repair = async (styles) => {
     setAudit(null);
-    await importAll(styles);
-    await checkIssues(); // check again after the repair, like Trends
+    const outcome = await importAll(styles);
+    await checkIssues(outcome); // check again after the repair, like Trends
   };
 
   // repairStyles = list of style codes for Repair (fetch from Premium first); none = Import all
@@ -755,12 +771,13 @@ export default function PremiumStylesPage() {
           : { intent: "start" },
       );
     } catch (error) {
-      setRunResult({ ok: false, message: error.message });
-      return;
+      const failed = { ok: false, message: error.message };
+      setRunResult(failed);
+      return failed;
     }
     if (!start.ok) {
       setRunResult(start);
-      return;
+      return start;
     }
     const state = { label, total: start.styles.length, done: 0, created: 0, updated: 0, failed: 0, current: "" };
     setRun({ ...state });
@@ -804,8 +821,10 @@ export default function PremiumStylesPage() {
     if (stopReason && stopReason !== "stopped") message = `${message} – stopped: ${stopReason}`;
     if (state.done < state.total) message += ` · ${state.total - state.done} not done – click ${label} again`;
     setRun(null);
-    setRunResult({ ok: state.failed === 0 && !stopReason, message });
+    const outcome = { ok: state.failed === 0 && !stopReason, message };
+    setRunResult(outcome);
     revalidator.revalidate();
+    return outcome;
   };
   const askImportAll = () =>
     setConfirm({
@@ -910,7 +929,7 @@ export default function PremiumStylesPage() {
       busyLabel: "Checking Shopify…",
       hint: "Find missing or wrongly linked products",
       disabled: allCount === 0,
-      onClick: checkIssues,
+      onClick: () => checkIssues(),
       loading: checking,
     },
   ];

@@ -28,6 +28,10 @@ export async function checkPremiumIssues(admin, shop) {
     select: { id: true, style: true, title: true, status: true, lastError: true, shopifyProductId: true },
   });
 
+  const unfetched = (
+    await prisma.premiumStyle.findMany({ where: { shop, rawJson: null }, select: { style: true } })
+  ).map((r) => r.style);
+
   const variants = new Map();
   const grouped = await prisma.premiumVariant.groupBy({
     by: ["style"],
@@ -77,5 +81,5 @@ export async function checkPremiumIssues(admin, shop) {
     });
   }
 
-  return buildPremiumAudit({ rows, variants, products, missingIds });
+  return buildPremiumAudit({ rows, variants, products, missingIds, unfetched });
 }

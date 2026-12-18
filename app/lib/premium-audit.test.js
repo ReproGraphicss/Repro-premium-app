@@ -38,6 +38,7 @@ test("audit: the 2001CVC case, variant counts, unlinked SKUs, missing products",
   const audit = buildPremiumAudit({
     rows: [
       row("2001CVC", { title: null }),
+      row("AT", { title: null }),
       row("5000"),
       row("R482X"),
       row("GONE"),
@@ -46,17 +47,21 @@ test("audit: the 2001CVC case, variant counts, unlinked SKUs, missing products",
     ],
     variants: new Map([
       ["2001CVC", { total: 6, linked: 6 }],
+      ["AT", { total: 6, linked: 6 }],
       ["5000", { total: 317, linked: 250 }],
       ["R482X", { total: 36, linked: 27 }],
       ["GONE", { total: 4, linked: 4 }],
       ["NOLINK", { total: 4, linked: 0 }],
       ["WRONG", { total: 4, linked: 4 }],
     ]),
-    products: [product("2001CVC", 6), product("5000", 317), product("R482X", 36), product("NOLINK", 4), product("WRONG", 4)],
+    products: [product("2001CVC", 6), product("AT", 6), product("5000", 317), product("R482X", 36), product("NOLINK", 4), product("WRONG", 4)],
     missingIds: [P("GONE"), P("old")],
+    unfetched: ["2001CVC"],
   });
   const reasons = Object.fromEntries(audit.issues.map((i) => [i.style, i.reasons.join(" | ")]));
   assert.match(reasons["2001CVC"], /Premium details not saved/);
+  // Premium has no name for AT, but its data is saved: not a problem
+  assert.equal(reasons.AT, undefined);
   assert.match(reasons["5000"], /67 of 317 SKUs not linked/);
   assert.match(reasons.R482X, /9 of 36 SKUs not linked/);
   assert.match(reasons.GONE, /not found/);

@@ -256,8 +256,11 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   unmanaged variants, 2+ products per style, Premium Apparel products not in the list, fetch failures
   (FAKE999) → "Manual review" (can't be ticked). PENDING/REMOVED/DISCONTINUED are skipped. Repair =
   Import all loop with the ticked styles (`start` + `styles`, `one` + `fetch=1` → fetch from Premium,
-  then import), Activity run "Repair: …", then checks again. Never deletes. Not yet run on the dev
-  store (local dev session expired, so the query was not tried locally).
+  then import), Activity run "Repair: …", then checks again. Never deletes. First run on dev
+  (14 Dec): 407 checked, 406 in Shopify, 400 correct; flagged AT, PANTS, SINGLET, JERSEY, S450,
+  2001CVC only because Premium gives them NO title (account feed: 2001CVC = 1 colour, 6 SKUs, no
+  title; the public feed has 37 colours). Fixed: "details not saved" = no rawJson (not no title);
+  table shows the code for untitled styles; Repair result shown at the top of the re-opened pop-up.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
