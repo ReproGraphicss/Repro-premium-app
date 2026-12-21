@@ -6,6 +6,8 @@
 //   intent=one    → imports one style, adds it to that Activity run
 //   intent=finish → closes the Activity run with the totals
 //   intent=audit  → "Check issues" (read-only list of problems, premium-audit.server.js)
+//   intent=syncStart / syncBatch / syncFinish → Full check, and the markup reprice after a
+//     Settings change, in batches of a few products (21 Dec 2026; one request took 4+ minutes)
 // Repair (14 Dec 2026) = start with a list of styles + one with fetch=1: each style is fetched
 // from Premium again, then imported. Nothing is ever deleted.
 import { authenticate } from "../shopify.server";
@@ -13,6 +15,11 @@ import prisma from "../db.server";
 import { importStylesToShopify } from "../lib/premium-import.server";
 import { fetchStylesFromPremium } from "../lib/premium.server";
 import { checkPremiumIssues } from "../lib/premium-audit.server";
+import {
+  startSyncBatches,
+  runSyncBatch,
+  finishSyncBatches,
+} from "../lib/premium-sync.server";
 import {
   encodeDetails,
   parseDetails,
@@ -37,6 +44,34 @@ export const action = async ({ request }) => {
       return reply({ ok: true, audit, message: audit.message });
     } catch (error) {
       return reply({ ok: false, message: `Check issues failed: ${error.message}` });
+    }
+  }
+
+  if (intent === "syncStart" || intent === "syncBatch" || intent === "syncFinish") {
+    const repriceAll = form.get("mode") === "reprice";
+    try {
+      if (intent === "syncStart") return reply(await startSyncBatches(admin, shop, { repriceAll }));
+      if (!logId) return reply({ ok: false, stop: true, message: "No run id." }, 400);
+      if (intent === "syncBatch") {
+        const styles = String(form.get("styles") || "")
+          .split(",")
+          .map((x) => x.trim().toUpperCase())
+          .filter((x) => STYLE_CODE.test(x))
+          .slice(0, 50);
+        if (!styles.length) return reply({ ok: false, message: "No styles." }, 400);
+        return reply(await runSyncBatch(admin, shop, styles, { logId, repriceAll }));
+      }
+      let totals = {};
+      try {
+        totals = JSON.parse(String(form.get("totals") || "{}"));
+      } catch {
+        totals = {};
+      }
+      return reply(
+        await finishSyncBatches(shop, logId, { stopped: form.get("stopped") === "1", totals }),
+      );
+    } catch (error) {
+      return reply({ ok: false, stop: true, message: error.message });
     }
   }
 

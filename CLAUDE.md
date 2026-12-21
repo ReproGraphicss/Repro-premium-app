@@ -277,7 +277,22 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
      timers don't re-create; upload again for a new product). Pop-up needs DELETE typed. Only
      products whose premium.style = that style are deleted; logged in Activity (Import tab).
   4. Markets: nothing to build — Trends' "markets" = sales channel tick boxes (F4a).
-  Not yet tested on the dev store.
+  **Verified on dev by Farhan (21 Dec 2026):** markup, status and both delete buttons work.
+  ACCTIEWOV and FAKE999 removed from the list.
+- **Checklist 5b run by Claude in the browser (21 Dec 2026):** 12 of 16 pass (timers 147 runs/24 h
+  0 problems, search, 5000 = 317 variants, Import selected, Import all + Stop, GBM0012, Check issues
+  400/400 correct, Activity SKU search; markup + deletes by Farhan). Trends live settings (read-only):
+  primary location automatic, shipping profile "Trends Products", Online Store + POS, markup 40%.
+  Swatch paste file `docs/premium-colour-codes-paste.txt` (355 lines, not committed).
+- **Full check + markup reprice in batches (21 Dec 2026):** a Full check of 400 products took 4 min
+  17 s in one request; the page showed "401 Unauthorized" after ~90 s. Now like Import all: browser
+  loop `app/lib/sync-batches.js` (`runSyncBatches`, +tests) → `app.import-one.jsx` intents
+  `syncStart` / `syncBatch` / `syncFinish` → `startSyncBatches` / `runSyncBatch` / `finishSyncBatches`
+  (premium-sync.server.js, `SYNC_BATCH` 20 products, Premium full feeds cached 10 min per shop, the
+  open Activity run makes the timer and Sync now wait). Settings: markup change returns
+  `reprice: true` and the page reprices with a progress bar (mode "reprice"). Bookmarks untouched.
+  Phone CSS: action cards shrink (1 column under 480 px); pop-ups are flex columns with the buttons
+  sticky at the bottom. Not yet tested in the admin.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

@@ -2855,3 +2855,45 @@ body.pa-is-changing-page .pa-shell {
 .pa-confirm-word {
   margin-top: 12px;
 }
+
+/* Phone fixes (21 Dec 2026, found at ~417 px in the admin):
+   1. The action cards were cut off on the right (1fr columns can't shrink below the button
+      text), so Import all / Full check were half hidden. Now shrinkable columns, and one
+      column on narrow phones.
+   2. Pop-ups: the header grows when the title wraps, but the body kept a fixed max-height, so
+      the buttons at the bottom were cut off. Now header + body share the height (flex) and the
+      buttons stick to the bottom of the scrolling body. */
+.pa-pm__action { min-width: 0; }
+.pa-modal {
+  display: flex;
+  flex-direction: column;
+}
+.pa-modal-header { flex: 0 0 auto; }
+.pa-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+.pa-modal-body > .pa-modal-actions,
+.pa-modal-body > form > .pa-modal-actions {
+  position: sticky;
+  bottom: -22px;
+  margin-bottom: -22px;
+  padding: 12px 0 22px;
+  background: #fff;
+}
+@media (max-width: 900px) {
+  .pa-pm__actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .pa-pm__actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pa-modal { max-height: calc(100vh - 20px); }
+  .pa-modal-header { padding: 14px 16px 12px; gap: 12px; }
+  .pa-modal-header h2 { font-size: 17px; }
+  .pa-modal-body { padding: 16px; }
+  .pa-modal-body > .pa-modal-actions,
+  .pa-modal-body > form > .pa-modal-actions { bottom: -16px; margin-bottom: -16px; padding-bottom: 16px; }
+}
+@media (max-width: 480px) {
+  .pa-pm__actions { grid-template-columns: minmax(0, 1fr); }
+}

@@ -10,6 +10,7 @@ import {
   useSubmit,
 } from "react-router";
 import { useResultNotice } from "../lib/use-result-notice";
+import { runSyncBatches } from "../lib/sync-batches.js";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { readStyleSheet } from "../lib/sheet-import.server";
@@ -807,9 +808,11 @@ export default function PremiumStylesPage() {
   const [run, setRun] = useState(null); // { total, done, created, updated, failed, current }
   const [runResult, setRunResult] = useState(null);
   const stopRef = useRef(false);
+  // Full check in batches (21 Dec 2026): { label, total, done, checked, failedProducts, current }
+  const [syncRun, setSyncRun] = useState(null);
   const result = runResult ?? actionResult;
   const resultRef = useResultNotice(result);
-  const busy = navigation.state === "submitting" || Boolean(run);
+  const busy = navigation.state === "submitting" || Boolean(run) || Boolean(syncRun);
   const working = busy ? navigation.formData?.get("intent") : null;
   const workingStyles = busy
     ? (navigation.formData?.getAll("styles") ?? [])
@@ -830,14 +833,33 @@ export default function PremiumStylesPage() {
   }, [navigation.state]);
   // Warn before leaving the page while Import all is running (it stops when the tab closes)
   useEffect(() => {
-    if (!run) return undefined;
+    if (!run && !syncRun) return undefined;
     const warn = (e) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [run]);
+  }, [run, syncRun]);
+
+  // Full check like Import all: a few products per request with a progress bar
+  const fullCheck = async () => {
+    setRunResult(null);
+    stopRef.current = false;
+    let outcome;
+    try {
+      outcome = await runSyncBatches({
+        mode: "full",
+        onProgress: (state) => setSyncRun(state),
+        shouldStop: () => stopRef.current,
+      });
+    } catch (error) {
+      outcome = { ok: false, message: `Full check failed: ${error.message}` };
+    }
+    setSyncRun(null);
+    setRunResult(outcome);
+    revalidator.revalidate();
+  };
 
   // JSON calls to app.import-one.jsx (Import all, Check issues, Repair)
   const post = async (fields) => {
@@ -1063,6 +1085,7 @@ export default function PremiumStylesPage() {
       busyLabel: "Checking everything…",
       hint: "Re-send every stock level and price",
       disabled: imported === 0,
+      onClick: fullCheck,
     },
     {
       intent: "audit",
@@ -1172,10 +1195,10 @@ export default function PremiumStylesPage() {
                     <s-button
                       variant={a.variant}
                       disabled={busy || checking || a.disabled || undefined}
-                      loading={(a.intent === "audit" ? checking : run) || undefined}
+                      loading={(a.intent === "audit" ? checking : a.intent === "fullSync" ? syncRun : run) || undefined}
                       onClick={a.onClick}
                     >
-                      {(a.intent === "audit" ? checking : run) ? a.busyLabel : a.label}
+                      {(a.intent === "audit" ? checking : a.intent === "fullSync" ? syncRun : run) ? a.busyLabel : a.label}
                     </s-button>
                     <small>{a.hint}</small>
                   </div>
@@ -1219,6 +1242,33 @@ export default function PremiumStylesPage() {
                 <small>
                   {run.created} created · {run.updated} updated · {run.failed} failed
                   {run.current ? ` · now: ${run.current}` : ""} · keep this tab open
+                </small>
+              </div>
+            ) : null}
+            {syncRun ? (
+              <div className="pa-progress" role="status" aria-live="polite">
+                <div className="pa-progress__top">
+                  <strong>
+                    {syncRun.label}: {syncRun.done} of {syncRun.total} products (
+                    {Math.round((syncRun.done / Math.max(1, syncRun.total)) * 100)}%)
+                  </strong>
+                  <s-button
+                    tone="critical"
+                    disabled={stopRef.current || undefined}
+                    onClick={() => {
+                      stopRef.current = true;
+                      setSyncRun((r) => (r ? { ...r } : r));
+                    }}
+                  >
+                    {stopRef.current ? "Stopping after these products…" : "Stop"}
+                  </s-button>
+                </div>
+                <div className="pa-progress__bar">
+                  <span style={{ width: `${(syncRun.done / Math.max(1, syncRun.total)) * 100}%` }} />
+                </div>
+                <small>
+                  {syncRun.checked.toLocaleString("en-NZ")} SKUs checked · {syncRun.failedProducts} products failed
+                  {syncRun.current ? ` · now: ${syncRun.current}` : ""} · keep this tab open
                 </small>
               </div>
             ) : null}

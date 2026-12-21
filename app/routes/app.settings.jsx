@@ -8,6 +8,7 @@ import {
   useSearchParams,
 } from "react-router";
 import { useResultNotice } from "../lib/use-result-notice";
+import { runSyncBatches } from "../lib/sync-batches.js";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -32,7 +33,6 @@ import {
   setupDevBrandingReference,
 } from "../lib/premium-extras.server";
 import { DEFAULT_BRANDING_REFERENCE } from "../lib/premium-extras";
-import { runPremiumSync } from "../lib/premium-sync.server";
 
 const MAX_PERCENT = 1000;
 const TEMPLATE_PATTERN = /^[a-z0-9_-]*$/;
@@ -333,7 +333,8 @@ export const action = async ({ request }) => {
     });
 
     // Markup changed → reprice every imported product in Shopify straight away (Farhan,
-    // 27 Nov 2026: no extra Import/Full check click). Uses the sync's repriceAll mode.
+    // 27 Nov 2026: no extra Import/Full check click). Since 21 Dec 2026 the PAGE does it in
+    // batches (sync-batches.js), like Full check: one request for 400 products took minutes.
     const oldPercent = before?.pricingPercent ?? DEFAULT_PERCENT;
     const oldRule = before?.pricingRule ?? "markup";
     if (oldPercent === data.pricingPercent && oldRule === data.pricingRule) {
@@ -343,19 +344,10 @@ export const action = async ({ request }) => {
           "Settings saved. The markup didn't change, so prices were left as they are.",
       };
     }
-    const sync = await runPremiumSync(admin, shop, { repriceAll: true });
-    if (!sync.ok) {
-      return {
-        ok: false,
-        message: `Settings saved, but prices were not updated yet: ${sync.message} Click "Full check" on the styles page to update them.`,
-      };
-    }
-    const repriced = sync.summary?.repriced ?? 0;
     return {
       ok: true,
-      message: repriced
-        ? `Settings saved. Prices updated for ${repriced} SKUs at ${data.pricingPercent}% markup.`
-        : `Settings saved at ${data.pricingPercent}% markup. ${sync.message}`,
+      reprice: true,
+      message: `Settings saved at ${data.pricingPercent}% markup. Updating prices in Shopify – keep this page open…`,
     };
   }
 
@@ -403,12 +395,40 @@ function TopicCard({ eyebrow, title, text, badge, children, pair = false }) {
 
 export default function SettingsPage() {
   const data = useLoaderData();
-  const result = useActionData();
+  const actionResult = useActionData();
+  // Markup changed → reprice in batches with a progress bar (21 Dec 2026)
+  const [reprice, setReprice] = useState(null); // progress while running
+  const [repriceResult, setRepriceResult] = useState(null);
+  const result = repriceResult ?? actionResult;
   const resultRef = useResultNotice(result);
+  useEffect(() => {
+    if (!actionResult?.reprice) return undefined;
+    let cancelled = false;
+    setRepriceResult(null);
+    runSyncBatches({
+      mode: "reprice",
+      onProgress: (state) => !cancelled && setReprice(state),
+      shouldStop: () => cancelled,
+    })
+      .catch((error) => ({ ok: false, message: `Prices not updated: ${error.message}` }))
+      .then((outcome) => {
+        if (cancelled) return;
+        setReprice(null);
+        setRepriceResult({
+          ok: outcome.ok,
+          message: outcome.ok
+            ? `Settings saved. ${outcome.message}`
+            : `Settings saved, but not every price was updated: ${outcome.message}. Click "Full check" on the styles page.`,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [actionResult]);
   const navigation = useNavigation();
   const [searchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "theme" ? "theme" : "general";
-  const busy = navigation.state === "submitting";
+  const busy = navigation.state === "submitting" || Boolean(reprice);
   const busyIntent = busy ? navigation.formData?.get("intent") : null;
 
   // Live price preview (browser only; the same maths the import uses)
@@ -525,6 +545,23 @@ export default function SettingsPage() {
           <s-banner ref={resultRef} tone={result.ok ? "success" : "critical"}>
             {result.message}
           </s-banner>
+        ) : null}
+        {reprice ? (
+          <div className="pa-progress" role="status" aria-live="polite">
+            <div className="pa-progress__top">
+              <strong>
+                Updating prices: {reprice.done} of {reprice.total} products (
+                {Math.round((reprice.done / Math.max(1, reprice.total)) * 100)}%)
+              </strong>
+            </div>
+            <div className="pa-progress__bar">
+              <span style={{ width: `${(reprice.done / Math.max(1, reprice.total)) * 100}%` }} />
+            </div>
+            <small>
+              {reprice.checked.toLocaleString("en-NZ")} SKUs checked · {reprice.failedProducts} products failed ·
+              keep this page open
+            </small>
+          </div>
         ) : null}
 
         {/* Setup status, one tile per area */}

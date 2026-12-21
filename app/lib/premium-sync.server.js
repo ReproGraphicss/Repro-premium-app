@@ -10,7 +10,7 @@
 //   7. write a PremiumSyncLog row
 import prisma from "../db.server";
 import { saveLogDetails } from "./premium-activity.server.js";
-import { syncDetails } from "./premium-activity.js";
+import { syncDetails, encodeDetails, parseDetails } from "./premium-activity.js";
 import { requirePremiumToken, premiumGet } from "./premium.server";
 import {
   gql,
@@ -415,4 +415,200 @@ export async function repriceStyle(admin, shop, style) {
   for (let i = 0; i < items.length; i += 250)
     await updatePrices(admin, row.shopifyProductId, items.slice(i, i + 250));
   return { sent: items.length, skipped };
+}
+
+// ---------- Full check and markup reprice in batches (21 Dec 2026) ----------
+// With 400 products a Full check took 4 min 17 s in ONE request; the page gave up after about
+// 90 s ("401 Unauthorized") and Hostinger allows 120 s per request. Now it works like Import all:
+// the browser asks for SYNC_BATCH products per request and shows a progress bar.
+//   startSyncBatches  → skips products deleted in Shopify, opens an Activity run (job "sync",
+//                       not finished, so the 15-min timer and "Sync now" wait for it)
+//   runSyncBatch      → stock + prices of a few products, adds them to that run
+//   finishSyncBatches → closes the run with the totals
+// Premium's full stock and price feeds are read once per run and kept 10 minutes in memory.
+export const SYNC_BATCH = 20;
+const FEED_CACHE_MS = 10 * 60 * 1000;
+const feedCache = new Map(); // shop → { at, stock, prices }
+
+async function fullFeeds(shop, token, fresh = false) {
+  const hit = feedCache.get(shop);
+  if (!fresh && hit && Date.now() - hit.at < FEED_CACHE_MS) return hit;
+  const [stock, prices] = await Promise.all([
+    premiumGet(`/v1/stock?since=1`, { token }),
+    premiumGet(`/v1/prices?since=1`, { token }),
+  ]);
+  if (!stock?.as_of || !prices?.as_of)
+    throw new Error("Premium's reply had no as_of bookmark");
+  const feeds = { at: Date.now(), stock, prices };
+  feedCache.set(shop, feeds);
+  return feeds;
+}
+
+const batchLabel = (repriceAll) => (repriceAll ? "Markup reprice" : "Full check");
+
+export async function startSyncBatches(admin, shop, { repriceAll = false } = {}) {
+  const busy = {
+    ok: false,
+    message: "A sync is already running for this store. Try again in a few minutes.",
+  };
+  if (running.has(shop) || (await syncRunningElsewhere(shop))) return busy;
+  const { token } = await requirePremiumToken(shop); // never sync RRP prices as cost
+  const imported = await prisma.premiumStyle.findMany({
+    where: { shop, status: "IMPORTED", shopifyProductId: { not: null } },
+    orderBy: { style: "asc" },
+    select: { style: true, shopifyProductId: true },
+  });
+  const gone = await deletedInShopify(admin, imported.map((s) => s.shopifyProductId));
+  const removedStyles = imported.filter((s) => gone.has(s.shopifyProductId)).map((s) => s.style);
+  if (removedStyles.length) await markDeletedInShopify(shop, removedStyles);
+  const styles = imported.filter((s) => !gone.has(s.shopifyProductId)).map((s) => s.style);
+  if (!styles.length)
+    return { ok: false, message: "Nothing to check: no imported products in Shopify." };
+  await fullFeeds(shop, token, true); // fresh numbers from Premium for this run
+  const label = batchLabel(repriceAll);
+  const log = await prisma.premiumSyncLog.create({
+    data: {
+      shop,
+      job: "sync",
+      message: `${label}: started (${styles.length} products)`,
+      details: encodeDetails(
+        removedStyles.map((code) => ({
+          code,
+          action: "deleted_in_shopify",
+          status: "ok",
+          message: "Product deleted in Shopify: no longer synced (upload the code again to bring it back)",
+        })),
+      ),
+    },
+  });
+  return { ok: true, logId: log.id, styles, batch: SYNC_BATCH, label, removed: removedStyles };
+}
+
+export async function runSyncBatch(admin, shop, styles, { logId, repriceAll = false } = {}) {
+  const log = await prisma.premiumSyncLog.findFirst({
+    where: { id: logId, shop, job: "sync", finishedAt: null },
+  });
+  if (!log) return { ok: false, stop: true, message: "This check was closed (over 30 minutes?). Start it again." };
+  try {
+    const rows = await prisma.premiumStyle.findMany({
+      where: { shop, style: { in: styles }, status: "IMPORTED", shopifyProductId: { not: null } },
+      select: { style: true, shopifyProductId: true, markupPercent: true },
+    });
+    const productByStyle = new Map(rows.map((s) => [s.style, s.shopifyProductId]));
+    const percentByStyle = new Map(
+      rows.filter((s) => s.markupPercent != null).map((s) => [s.style, s.markupPercent]),
+    );
+    const variants = (
+      await prisma.premiumVariant.findMany({
+        where: { shop, style: { in: [...productByStyle.keys()] } },
+      })
+    ).map((v) => ({ ...v, shopifyProductId: productByStyle.get(v.style) }));
+    const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+    const { token } = await requirePremiumToken(shop);
+    const feeds = await fullFeeds(shop, token);
+    const plan = planSync({
+      variants,
+      stockItems: feeds.stock.items ?? [],
+      priceItems: feeds.prices.items ?? [],
+      removed: [...(feeds.stock.removed ?? []), ...(feeds.prices.removed ?? [])],
+      pricing: { rule: settings?.pricingRule, percent: settings?.pricingPercent },
+      percentByStyle,
+      repriceAll,
+      resendAll: !repriceAll, // Full check: every SKU; reprice: every price + real stock changes
+    });
+    if (plan.stock.length) {
+      const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
+      await setStock(admin, locationId, plan.stock);
+    }
+    const pricesByProduct = new Map();
+    for (const p of plan.prices) {
+      if (!p.productId) continue;
+      if (!pricesByProduct.has(p.productId)) pricesByProduct.set(p.productId, []);
+      pricesByProduct.get(p.productId).push(p);
+    }
+    for (const [productId, items] of pricesByProduct)
+      for (let i = 0; i < items.length; i += 250)
+        await updatePrices(admin, productId, items.slice(i, i + 250));
+    if (plan.db.length) {
+      await prisma.$transaction(
+        plan.db.map(({ sku, data }) =>
+          prisma.premiumVariant.update({ where: { shop_sku: { shop, sku } }, data }),
+        ),
+      );
+    }
+    // Add to the Activity run (never fails the batch)
+    const oldBySku = new Map(variants.map((v) => [v.sku, v]));
+    const priceOf = (cost, style) => {
+      try {
+        return calculatePrice(
+          cost,
+          settings?.pricingRule ?? undefined,
+          percentFor(percentByStyle.get(style), settings?.pricingPercent ?? undefined),
+        );
+      } catch {
+        return null;
+      }
+    };
+    const s = plan.summary;
+    await addToSyncRun(log.id, {
+      checked: s.checked,
+      updated: plan.stock.length + plan.prices.length,
+      failed: s.skipped,
+      items: syncDetails(plan.db, oldBySku, priceOf),
+    });
+    return {
+      ok: true,
+      checked: s.checked,
+      stockSent: plan.stock.length,
+      pricesSent: plan.prices.length,
+      stockChanged: s.stockChanged,
+      pricesChanged: s.pricesChanged,
+      skipped: s.skipped,
+    };
+  } catch (error) {
+    await addToSyncRun(log.id, {
+      checked: 0,
+      updated: 0,
+      failed: styles.length,
+      items: styles.map((code) => ({ code, action: "failed", status: "failed", message: error.message })),
+    });
+    return { ok: false, message: error.message };
+  }
+}
+
+async function addToSyncRun(logId, { checked, updated, failed, items }) {
+  try {
+    const log = await prisma.premiumSyncLog.findUnique({ where: { id: logId } });
+    if (!log) return;
+    const { items: before } = parseDetails(log.details);
+    await prisma.premiumSyncLog.update({
+      where: { id: logId },
+      data: {
+        checked: { increment: checked },
+        updated: { increment: updated },
+        failed: { increment: failed },
+        details: encodeDetails([...before, ...items]),
+      },
+    });
+  } catch (error) {
+    console.warn(`Full check: Activity not updated: ${String(error.message).split("\n")[0]}`);
+  }
+}
+
+export async function finishSyncBatches(shop, logId, { stopped = false, totals = {} } = {}) {
+  const log = await prisma.premiumSyncLog.findFirst({ where: { id: logId, shop, job: "sync" } });
+  if (!log) return { ok: false, message: "Run not found." };
+  const label = log.message?.startsWith("Markup reprice") ? "Markup reprice" : "Full check";
+  const n = (v) => Number(v) || 0;
+  const message =
+    `${label}${stopped ? " (stopped)" : ""}: ${log.checked} SKUs checked · ` +
+    `stock re-sent for ${n(totals.stockSent)} · prices for ${n(totals.pricesSent)} · ` +
+    `${n(totals.stockChanged)} stock changes · ${n(totals.pricesChanged)} price changes · ${log.failed} failed`;
+  if (!log.finishedAt)
+    await prisma.premiumSyncLog.update({
+      where: { id: log.id },
+      data: { finishedAt: new Date(), message },
+    });
+  feedCache.delete(shop);
+  return { ok: log.failed === 0 && !stopped, message };
 }
