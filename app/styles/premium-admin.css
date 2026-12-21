@@ -2872,10 +2872,10 @@ body.pa-is-changing-page .pa-shell {
 .pa-modal-body {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: none;
 }
-.pa-modal-body > .pa-modal-actions,
-.pa-modal-body > form > .pa-modal-actions {
+.pa-modal--compact .pa-modal-body { max-height: none; }
+.pa-modal--compact .pa-modal-body > .pa-modal-actions,
+.pa-modal--compact .pa-modal-body > form > .pa-modal-actions {
   position: sticky;
   bottom: -22px;
   margin-bottom: -22px;
@@ -2891,9 +2891,12 @@ body.pa-is-changing-page .pa-shell {
   .pa-modal-header { padding: 14px 16px 12px; gap: 12px; }
   .pa-modal-header h2 { font-size: 17px; }
   .pa-modal-body { padding: 16px; }
-  .pa-modal-body > .pa-modal-actions,
-  .pa-modal-body > form > .pa-modal-actions { bottom: -16px; margin-bottom: -16px; padding-bottom: 16px; }
+  .pa-modal--compact .pa-modal-body > .pa-modal-actions,
+  .pa-modal--compact .pa-modal-body > form > .pa-modal-actions { bottom: -16px; margin-bottom: -16px; padding-bottom: 16px; }
 }
 @media (max-width: 480px) {
   .pa-pm__actions { grid-template-columns: minmax(0, 1fr); }
 }
+/* Settings Setup status tiles on phones: the OK badge was squeezed to "O." by a long area name */
+.pa-setup-tile__top > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.pa-setup-tile__top .pa-badge-keep { flex: 0 0 auto; }

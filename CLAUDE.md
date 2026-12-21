@@ -292,7 +292,15 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   open Activity run makes the timer and Sync now wait). Settings: markup change returns
   `reprice: true` and the page reprices with a progress bar (mode "reprice"). Bookmarks untouched.
   Phone CSS: action cards shrink (1 column under 480 px); pop-ups are flex columns with the buttons
-  sticky at the bottom. Not yet tested in the admin.
+  sticky at the bottom.
+  **Re-test 22 Dec 2026 (hosted, dev):** Full check ran in batches with progress bar, no 401, but
+  60 of 400 products failed with "Shopify request failed: undefined" (the library throws a bare
+  Response on HTTP errors 429/5xx/401) and it took ~15 min (catalog job ran at the same time).
+  Fixed: `gql` reports "HTTP <status>", each product's stock + prices are sent on their own with one
+  retry after 3 s (`twice`), a failed product no longer fails its whole batch, failed products are
+  listed in Activity and their DB rows are not saved (re-sent next time). Phone check (375 px) of
+  every page: OK except Settings Setup status badges (squeezed "O.") → wrapped in `.pa-badge-keep`;
+  the compact-pop-up sticky footer rule broke the wide Details footer → limited to `.pa-modal--compact`.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

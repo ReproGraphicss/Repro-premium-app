@@ -53,3 +53,16 @@ test("a stop answer from the server ends the run", async () => {
   const out = await runSyncBatches({ mode: "full", post, onProgress: () => {}, shouldStop: () => false });
   assert.match(out.message, /stopped: token gone/);
 });
+
+test("a batch where some products failed counts only those", async () => {
+  const post = async (f) => {
+    if (f.intent === "syncStart") return { ok: true, logId: "L", styles: ["A", "B"], batch: 2, label: "Full check" };
+    if (f.intent === "syncBatch") return { ok: false, failedProducts: 1, checked: 7 };
+    return { ok: true, message: "done" };
+  };
+  const seen = [];
+  const out = await runSyncBatches({ mode: "full", post, onProgress: (s) => seen.push(s), shouldStop: () => false });
+  assert.equal(out.ok, false);
+  assert.equal(seen.at(-1).failedProducts, 1);
+  assert.equal(seen.at(-1).checked, 7);
+});

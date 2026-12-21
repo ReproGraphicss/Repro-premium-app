@@ -49,11 +49,26 @@ export async function gql(admin, query, variables = {}) {
     const response = await admin.graphql(query, { variables });
     json = await response.json();
   } catch (error) {
-    // The Shopify library throws on GraphQL errors; its message is in error.body or error.message
+    // The Shopify library throws on GraphQL errors; its message is in error.body or error.message.
+    // On an HTTP error (busy 429, timeout 5xx, 401) it throws a plain Response instead, which has
+    // no message (Full check 21 Dec 2026 showed "Shopify request failed: undefined").
+    if (error instanceof Response) {
+      let body = "";
+      try {
+        body = (await error.text()).slice(0, 200);
+      } catch {
+        body = "";
+      }
+      const e = new Error(
+        `Shopify request failed: HTTP ${error.status}${body ? ` ${body}` : ""}`,
+      );
+      e.status = error.status;
+      throw e;
+    }
     const details = error?.body?.errors?.graphQLErrors
       ?.map((e) => e.message)
       .join("; ");
-    throw new Error(`Shopify request failed: ${details || error.message}`);
+    throw new Error(`Shopify request failed: ${details || error?.message || String(error)}`);
   }
   if (json.errors?.length) {
     throw new Error(

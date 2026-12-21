@@ -57,8 +57,10 @@ export async function runSyncBatches({ mode, onProgress, shouldStop, post = post
         stopReason = one.message;
         break;
       }
-      if (one.ok) {
+      if (one.ok || one.failedProducts != null) {
+        // Done (some products may have failed: the server says how many)
         state.checked += one.checked || 0;
+        state.failedProducts += one.failedProducts || 0;
         for (const k of Object.keys(totals)) totals[k] += one[k] || 0;
       } else state.failedProducts += styles.length;
     } catch {

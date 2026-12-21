@@ -516,9 +516,14 @@ export async function runSyncBatch(admin, shop, styles, { logId, repriceAll = fa
       repriceAll,
       resendAll: !repriceAll, // Full check: every SKU; reprice: every price + real stock changes
     });
-    if (plan.stock.length) {
-      const { id: locationId } = await resolveStockLocation(admin, settings?.locationId || null);
-      await setStock(admin, locationId, plan.stock);
+    // One product at a time, so one Shopify hiccup doesn't fail the other products of the
+    // batch; each Shopify call is tried twice (busy / timeout answers usually pass the 2nd time).
+    const styleByProduct = new Map([...productByStyle].map(([st, id]) => [id, st]));
+    const stockByProduct = new Map();
+    for (const item of plan.stock) {
+      const productId = variants.find((v) => v.sku === item.sku)?.shopifyProductId;
+      if (!stockByProduct.has(productId)) stockByProduct.set(productId, []);
+      stockByProduct.get(productId).push(item);
     }
     const pricesByProduct = new Map();
     for (const p of plan.prices) {
@@ -526,12 +531,31 @@ export async function runSyncBatch(admin, shop, styles, { logId, repriceAll = fa
       if (!pricesByProduct.has(p.productId)) pricesByProduct.set(p.productId, []);
       pricesByProduct.get(p.productId).push(p);
     }
-    for (const [productId, items] of pricesByProduct)
-      for (let i = 0; i < items.length; i += 250)
-        await updatePrices(admin, productId, items.slice(i, i + 250));
-    if (plan.db.length) {
+    const locationId = plan.stock.length
+      ? (await resolveStockLocation(admin, settings?.locationId || null)).id
+      : null;
+    const failedProducts = new Map(); // productId → message
+    for (const productId of new Set([...stockByProduct.keys(), ...pricesByProduct.keys()])) {
+      try {
+        await twice(async () => {
+          const stock = stockByProduct.get(productId) ?? [];
+          if (stock.length) await setStock(admin, locationId, stock);
+        });
+        const items = pricesByProduct.get(productId) ?? [];
+        for (let i = 0; i < items.length; i += 250)
+          await twice(() => updatePrices(admin, productId, items.slice(i, i + 250)));
+      } catch (error) {
+        failedProducts.set(productId, error.message);
+      }
+    }
+    // Save only what reached Shopify (a failed product is re-sent by the next check)
+    const failedSkus = new Set(
+      variants.filter((v) => failedProducts.has(v.shopifyProductId)).map((v) => v.sku),
+    );
+    const dbRows = plan.db.filter((r) => !failedSkus.has(r.sku));
+    if (dbRows.length) {
       await prisma.$transaction(
-        plan.db.map(({ sku, data }) =>
+        dbRows.map(({ sku, data }) =>
           prisma.premiumVariant.update({ where: { shop_sku: { shop, sku } }, data }),
         ),
       );
@@ -550,14 +574,23 @@ export async function runSyncBatch(admin, shop, styles, { logId, repriceAll = fa
       }
     };
     const s = plan.summary;
+    const failedItems = [...failedProducts].map(([productId, message]) => ({
+      code: styleByProduct.get(productId) ?? productId,
+      action: "failed",
+      status: "failed",
+      message,
+    }));
     await addToSyncRun(log.id, {
       checked: s.checked,
-      updated: plan.stock.length + plan.prices.length,
-      failed: s.skipped,
-      items: syncDetails(plan.db, oldBySku, priceOf),
+      updated:
+        plan.stock.filter((x) => !failedSkus.has(x.sku)).length +
+        plan.prices.filter((x) => !failedSkus.has(x.sku)).length,
+      failed: s.skipped + failedProducts.size,
+      items: [...failedItems, ...syncDetails(dbRows, oldBySku, priceOf)],
     });
     return {
-      ok: true,
+      ok: failedProducts.size === 0,
+      failedProducts: failedProducts.size,
       checked: s.checked,
       stockSent: plan.stock.length,
       pricesSent: plan.prices.length,
@@ -573,6 +606,16 @@ export async function runSyncBatch(admin, shop, styles, { logId, repriceAll = fa
       items: styles.map((code) => ({ code, action: "failed", status: "failed", message: error.message })),
     });
     return { ok: false, message: error.message };
+  }
+}
+
+// Try a Shopify call again once after a short pause (busy 429 / timeout 5xx answers)
+async function twice(fn) {
+  try {
+    return await fn();
+  } catch (error) {
+    await new Promise((r) => setTimeout(r, 3000));
+    return fn();
   }
 }
 

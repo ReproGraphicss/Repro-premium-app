@@ -581,9 +581,11 @@ export default function SettingsPage() {
                 <div className="pa-setup-tile" key={s.area}>
                   <div className="pa-setup-tile__top">
                     <span>{s.area}</span>
-                    <s-badge tone={s.ok ? "success" : "warning"}>
-                      {s.ok ? "OK" : "Check"}
-                    </s-badge>
+                    <span className="pa-badge-keep">
+                      <s-badge tone={s.ok ? "success" : "warning"}>
+                        {s.ok ? "OK" : "Check"}
+                      </s-badge>
+                    </span>
                   </div>
                   <p>{s.value}</p>
                 </div>
