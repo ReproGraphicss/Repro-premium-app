@@ -6,7 +6,7 @@
 //   • a SKU missing from a `since` reply = unchanged, NOT removed
 //   • a SKU in `removed` = discontinued: stock 0 + flag it, never delete it
 //   • stock 0 = out of stock, keep the product live
-import { calculatePrice, DEFAULT_PERCENT, DEFAULT_RULE } from "./premium-pricing.js";
+import { calculatePrice, DEFAULT_PERCENT, DEFAULT_RULE, percentFor } from "./premium-pricing.js";
 
 // Premium's `removed` list may hold plain SKU strings or objects with a `sku` field.
 function removedSkuSet(removed) {
@@ -32,6 +32,7 @@ function toCost(value) {
  * @param {object[]} [args.priceItems]  items from /v1/prices ({ sku, price })
  * @param {Array}    [args.removed]     `removed` from either feed (discontinued SKUs)
  * @param {object}   [args.pricing]     { rule, percent } from Settings
+ * @param {Map}      [args.percentByStyle] style → its own markup % (per-style markup; missing = Settings)
  * @param {boolean}  [args.repriceAll]  true = send every imported price again
  *                                      (for "markup changed in Settings", later)
  * @param {boolean}  [args.resendAll]   true = "Full check": send stock AND price for every
@@ -48,6 +49,7 @@ export function planSync({
   priceItems = [],
   removed = [],
   pricing = {},
+  percentByStyle = new Map(),
   repriceAll = false,
   resendAll = false,
 }) {
@@ -108,7 +110,7 @@ export function planSync({
             variantId: v.shopifyVariantId,
             inventoryItemId: v.inventoryItemId,
             cost,
-            price: calculatePrice(cost, rule, percent),
+            price: calculatePrice(cost, rule, percentFor(percentByStyle.get(v.style), percent)),
           });
           if (costChanged) {
             data.cost = cost;

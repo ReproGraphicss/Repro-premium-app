@@ -18,10 +18,14 @@ import {
   importStylesToShopify,
   setProductsDraft,
 } from "../lib/premium-import.server";
-import { runPremiumSync } from "../lib/premium-sync.server";
+import { repriceStyle, runPremiumSync } from "../lib/premium-sync.server";
 import { saveLogDetails } from "../lib/premium-activity.server";
 import { styleDetails } from "../lib/premium-activity";
-import { calculatePrice } from "../lib/premium-pricing";
+import {
+  calculatePrice,
+  parseStyleMarkup,
+  percentFor,
+} from "../lib/premium-pricing";
 import { productTitle } from "../lib/premium-product";
 import { nzDateTime, STATUS_BADGE, stylePhoto } from "../lib/admin-format";
 import {
@@ -33,6 +37,7 @@ import {
   publishStylesToOnlineStore,
   readProductStatuses,
   removeStylesFromList,
+  deleteStylesFromShopify,
   setStylesStatus,
 } from "../lib/premium-products.server";
 
@@ -146,10 +151,15 @@ export const loader = async ({ request }) => {
     if (!byStyle.has(v.style)) byStyle.set(v.style, []);
     byStyle.get(v.style).push(v);
   }
-  const priceOf = (cost) => {
+  // Per-style markup (like Trends): the style's own % wins, otherwise Settings
+  const priceOf = (cost, stylePercent) => {
     try {
       return Number(
-        calculatePrice(cost, settings?.pricingRule, settings?.pricingPercent),
+        calculatePrice(
+          cost,
+          settings?.pricingRule,
+          percentFor(stylePercent, settings?.pricingPercent ?? undefined),
+        ),
       );
     } catch {
       return null;
@@ -174,7 +184,7 @@ export const loader = async ({ request }) => {
     const list = byStyle.get(s.style) ?? [];
     const prices = list
       .filter((v) => !v.removed)
-      .map((v) => priceOf(v.cost))
+      .map((v) => priceOf(v.cost, s.markupPercent))
       .filter((p) => p != null);
     return {
       style: s.style,
@@ -201,7 +211,11 @@ export const loader = async ({ request }) => {
           : (storeStatus.get(s.shopifyProductId) ?? "MISSING")
         : null,
       // Details pop-up (admin only; cost never goes to the storefront)
-      details: variantDetails(list, pricing),
+      details: variantDetails(list, {
+        ...pricing,
+        percent: percentFor(s.markupPercent, pricing.percent),
+      }),
+      markupPercent: s.markupPercent ?? null, // null = uses the Settings markup
     };
   });
 
@@ -237,6 +251,7 @@ export const loader = async ({ request }) => {
     allCount: groups.reduce((n, g) => n + g._count._all, 0),
     lastSync,
     markup: settings?.pricingPercent ?? null,
+    pricingRule: settings?.pricingRule ?? "markup",
     storeStatusError,
   };
 };
@@ -268,6 +283,12 @@ export const action = async ({ request }) => {
       : importAction(admin, shop, selected);
   }
   // F5, like Trends Products: store status, publish to Online Store, remove from the list
+  if (intent === "deleteShopifyAndList" || intent === "deleteShopifyOnly") {
+    if (!selected.length) return { ok: false, message: "Tick at least one style first." };
+    return deleteStylesFromShopify(admin, shop, selected, {
+      keepInList: intent === "deleteShopifyOnly",
+    });
+  }
   if (["storeStatus", "publishOnline", "remove"].includes(intent)) {
     if (!selected.length)
       return { ok: false, message: "Tick at least one style first." };
@@ -279,6 +300,39 @@ export const action = async ({ request }) => {
     if (intent === "publishOnline")
       return publishStylesToOnlineStore(admin, shop, selected);
     return removeStylesFromList(admin, shop, selected);
+  }
+  // Per-style markup (18 Dec 2026, like Trends' "Product settings"): save, then re-send that
+  // product's prices to Shopify straight away. Empty box = back to the Settings markup.
+  if (intent === "styleMarkup") {
+    const style = String(form.get("style") || "").toUpperCase();
+    if (!STYLE_CODE.test(style)) return { ok: false, message: "Not a style code." };
+    const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+    const parsed = parseStyleMarkup(form.get("markup"), settings?.pricingRule);
+    if (parsed.error) return { ok: false, message: parsed.error };
+    const saved = await prisma.premiumStyle.updateMany({
+      where: { shop, style },
+      data: { markupPercent: parsed.value },
+    });
+    if (!saved.count) return { ok: false, message: `${style} is not in the list.` };
+    const used =
+      parsed.value == null
+        ? `the Settings markup (${percentFor(null, settings?.pricingPercent ?? undefined)}%)`
+        : `its own markup of ${parsed.value}%`;
+    try {
+      const { sent, skipped } = await repriceStyle(admin, shop, style);
+      return {
+        ok: true,
+        message:
+          `${style} now uses ${used}.` +
+          (sent ? ` Prices updated in Shopify for ${sent} variants.` : " It will be used when the style is imported.") +
+          (skipped ? ` ${skipped} skipped (no valid cost from Premium).` : ""),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        message: `${style} now uses ${used}, but Shopify prices were not updated (${error.message}). Click Full check to send them.`,
+      };
+    }
   }
   if (intent === "sync") return runPremiumSync(admin, shop); // only what Premium changed
   if (intent === "fullSync") return runPremiumSync(admin, shop, { full: true }); // re-send everything
@@ -509,6 +563,55 @@ function Modal({
   );
 }
 
+// Per-style markup pop-up (like Trends' "Product settings for …"): empty = Settings markup
+function MarkupModal({ row, globalMarkup, rule, busy, onClose, onSave }) {
+  const [value, setValue] = useState(row.markupPercent ?? "");
+  const word = rule === "margin" ? "margin" : "markup";
+  return (
+    <Modal title={`Pricing for ${row.style}`} eyebrow="Product settings" onClose={onClose}>
+      <form
+        className="pa-markup-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(String(value).trim());
+        }}
+      >
+        <label className="pa-field">
+          <span>Own {word} for this style (%)</span>
+          <input
+            className="pa-input"
+            type="number"
+            min="0"
+            max={rule === "margin" ? "99.99" : "1000"}
+            step="0.01"
+            value={value}
+            placeholder={`${globalMarkup ?? 40}% from Settings`}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <small>
+            Leave empty to use the Settings {word} ({globalMarkup ?? 40}%). Saving updates this
+            product&apos;s prices in Shopify straight away; the 15-minute sync and Full check keep
+            using it.
+          </small>
+        </label>
+        <div className="pa-modal-actions">
+          <s-button onClick={onClose} disabled={busy || undefined}>
+            Cancel
+          </s-button>
+          {row.markupPercent != null ? (
+            <s-button disabled={busy || undefined} onClick={() => onSave("")}>
+              Use Settings {word}
+            </s-button>
+          ) : null}
+          <s-button variant="primary" type="submit" loading={busy || undefined}>
+            Save
+          </s-button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 // Check issues pop-up (like Trends' SyncAuditModal): summary, then one line per problem.
 // Repairable ones are ticked; "Manual review" ones can't be ticked (a re-import can't fix them safely).
 function AuditModal({ audit, ticks, setTicks, busy, onClose, onRepair }) {
@@ -649,9 +752,24 @@ function DetailsModal({ row, markup, onClose }) {
 
 // Confirm pop-up for actions that change Shopify (like Trends' ConfirmModal)
 function ConfirmModal({ value, busy, onCancel, onConfirm }) {
+  // Deleting can't be undone: those pop-ups ask staff to type a word first
+  const [typed, setTyped] = useState("");
+  const needsWord = Boolean(value.typeToConfirm);
+  const wordOk = !needsWord || typed.trim().toUpperCase() === value.typeToConfirm;
   return (
     <Modal title={value.title} onClose={onCancel}>
       <p className="pa-confirm-copy">{value.body}</p>
+      {needsWord ? (
+        <label className="pa-field pa-confirm-word">
+          Type {value.typeToConfirm} to confirm
+          <input
+            className="pa-input"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            autoComplete="off"
+          />
+        </label>
+      ) : null}
       <div className="pa-modal-actions">
         <s-button onClick={onCancel} disabled={busy || undefined}>
           Cancel
@@ -660,7 +778,8 @@ function ConfirmModal({ value, busy, onCancel, onConfirm }) {
           variant="primary"
           tone={value.critical ? "critical" : undefined}
           loading={busy || undefined}
-          onClick={onConfirm}
+          disabled={!wordOk || undefined}
+          onClick={() => wordOk && onConfirm()}
         >
           {value.confirmLabel}
         </s-button>
@@ -699,10 +818,14 @@ export default function PremiumStylesPage() {
   const [selected, setSelected] = useState([]);
   const [confirm, setConfirm] = useState(null);
   const [detailsRow, setDetailsRow] = useState(null);
+  const [markupRow, setMarkupRow] = useState(null); // per-style markup pop-up
   const [fileName, setFileName] = useState("");
   // After an action finishes: close the pop-up; after a removal, forget the ticks
   useEffect(() => {
-    if (navigation.state === "idle") setConfirm(null);
+    if (navigation.state === "idle") {
+      setConfirm(null);
+      setMarkupRow(null);
+    }
     if (navigation.state === "submitting") setRunResult(null); // a newer click replaces it
   }, [navigation.state]);
   // Warn before leaving the page while Import all is running (it stops when the tab closes)
@@ -883,6 +1006,24 @@ export default function PremiumStylesPage() {
       title: `Remove ${styles.length} style(s) from the list?`,
       body: "Their Shopify products are set to Draft and kept (never deleted); the app stops updating them. Upload the code again to bring a style back to the same product.",
       confirmLabel: "Set to Draft + remove from list",
+    });
+  // Delete from Shopify (18 Dec 2026, like Trends): permanent, so type DELETE to confirm
+  const askDelete = (styles, keepInList) =>
+    setConfirm({
+      intent: keepInList ? "deleteShopifyOnly" : "deleteShopifyAndList",
+      styles,
+      critical: true,
+      typeToConfirm: "DELETE",
+      title: keepInList
+        ? `Delete ${styles.length} product(s) from Shopify, keep them in the list?`
+        : `Delete ${styles.length} product(s) from Shopify and from the list?`,
+      body:
+        `This PERMANENTLY deletes the Shopify product${styles.length > 1 ? "s" : ""} for ${styles.slice(0, 10).join(", ")}${styles.length > 10 ? ", …" : ""}: photos, variants, sales history links and SEO address are gone and can't be restored. ` +
+        (keepInList
+          ? "The styles stay in this list as \"Deleted in Shopify\" and are not re-created by the timers; upload the code again to make a new product."
+          : "The styles and their SKUs are also removed from this list.") +
+        " Only products made by this app are deleted. To just hide a product, use Set status → Draft or Remove instead.",
+      confirmLabel: keepInList ? "Delete from Shopify" : "Delete from Shopify + list",
     });
   const askPublish = (styles) =>
     setConfirm({
@@ -1190,6 +1331,22 @@ export default function PremiumStylesPage() {
                 >
                   Remove
                 </s-button>
+                <s-button
+                  tone="critical"
+                  variant="secondary"
+                  disabled={busy || undefined}
+                  onClick={() => askDelete(selected, false)}
+                >
+                  Delete from Shopify + list
+                </s-button>
+                <s-button
+                  tone="critical"
+                  variant="secondary"
+                  disabled={busy || undefined}
+                  onClick={() => askDelete(selected, true)}
+                >
+                  Delete from Shopify only
+                </s-button>
                 <s-button variant="tertiary" onClick={() => setSelected([])}>
                   Clear
                 </s-button>
@@ -1299,17 +1456,27 @@ export default function PremiumStylesPage() {
                             {nzDateTime(r.updatedAt)}
                           </td>
                           <td>
-                            {r.priceFrom == null
-                              ? "—"
-                              : r.priceFrom === r.priceTo
-                                ? money(r.priceFrom)
-                                : `${money(r.priceFrom)} – ${money(r.priceTo)}`}
-                            {r.priceFrom != null && data.markup != null ? (
-                              <small className="pa-product__sub">
-                                {" "}
-                                Markup {data.markup}% · Global
-                              </small>
-                            ) : null}
+                            {/* Like Trends: click the price to set this style's own markup */}
+                            <button
+                              type="button"
+                              className="pa-markup-button"
+                              disabled={busy || undefined}
+                              onClick={() => setMarkupRow(r)}
+                              aria-label={`Set the markup for ${r.style}`}
+                            >
+                              <span>
+                                {r.priceFrom == null
+                                  ? "—"
+                                  : r.priceFrom === r.priceTo
+                                    ? money(r.priceFrom)
+                                    : `${money(r.priceFrom)} – ${money(r.priceTo)}`}
+                                <small className="pa-product__sub">
+                                  Markup {r.markupPercent ?? data.markup ?? "?"}% ·{" "}
+                                  {r.markupPercent == null ? "Global" : "Own"}
+                                </small>
+                              </span>
+                              <span className="pa-markup-button__arrow" aria-hidden="true">›</span>
+                            </button>
                           </td>
                           <td className="pa-cell-centered">
                             <div className="pa-sync-state-value">
@@ -1431,6 +1598,18 @@ export default function PremiumStylesPage() {
           row={detailsRow}
           markup={data.markup}
           onClose={() => setDetailsRow(null)}
+        />
+      ) : null}
+      {markupRow ? (
+        <MarkupModal
+          row={markupRow}
+          globalMarkup={data.markup}
+          rule={data.pricingRule}
+          busy={busy}
+          onClose={() => !busy && setMarkupRow(null)}
+          onSave={(value) =>
+            send("styleMarkup", [], { style: markupRow.style, markup: value })
+          }
         />
       ) : null}
       {audit ? (

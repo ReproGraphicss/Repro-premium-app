@@ -261,6 +261,23 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   2001CVC only because Premium gives them NO title (account feed: 2001CVC = 1 colour, 6 SKUs, no
   title; the public feed has 37 colours). Fixed: "details not saved" = no rawJson (not no title);
   table shows the code for untitled styles; Repair result shown at the top of the re-opened pop-up.
+- **Trends gaps built (18 Dec 2026, Farhan's choices), migration
+  `20261218000000_premium_markup_status` (SQLite + MySQL):**
+  1. Per-style markup: `PremiumStyle.markupPercent` (null = Settings). `percentFor` /
+     `parseStyleMarkup` (premium-pricing.js, tests) used by import (per style), sync
+     (`planSync` `percentByStyle`, test), Activity price items, table and Details. Pricing cell =
+     button → "Pricing for X" pop-up (empty = Settings); saving runs `repriceStyle`
+     (premium-sync.server.js: that product's prices only, 250 per call).
+  2. Settings "New products start as" Active/Draft (`PremiumSettings.newProductStatus`, default
+     ACTIVE). `buildProductSetInput` sends status ONLY when creating or when the style is not
+     IMPORTED (back from DISCONTINUED / re-uploaded after Remove); after that staff own
+     Active/Draft (before: every import re-sent ACTIVE, like Trends). Removed by Premium → Draft.
+  3. Delete from Shopify (Farhan's OK for the feature): bulk "Delete from Shopify + list" (rows
+     deleted) and "Delete from Shopify only" (row → REMOVED "Deleted in Shopify", links cleared,
+     timers don't re-create; upload again for a new product). Pop-up needs DELETE typed. Only
+     products whose premium.style = that style are deleted; logged in Activity (Import tab).
+  4. Markets: nothing to build — Trends' "markets" = sales channel tick boxes (F4a).
+  Not yet tested on the dev store.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

@@ -2817,3 +2817,41 @@ body.pa-is-changing-page .pa-shell {
 .pa-audit__result {
   margin-bottom: 14px;
 }
+
+/* Per-style markup (18 Dec 2026, like Trends' markup button in the Pricing column) */
+.pa-markup-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pa-markup-button:hover:not(:disabled),
+.pa-markup-button:focus-visible {
+  border-color: var(--pa-border);
+  background: #f6f6f7;
+}
+.pa-markup-button:disabled {
+  cursor: default;
+}
+.pa-markup-button > span:first-child {
+  display: grid;
+}
+.pa-markup-button__arrow {
+  color: var(--pa-muted);
+  font-size: 18px;
+}
+.pa-markup-form {
+  display: grid;
+  gap: 16px;
+}
+.pa-confirm-word {
+  margin-top: 12px;
+}

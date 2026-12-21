@@ -71,8 +71,8 @@ export function syncDetails(dbChanges, oldBySku, priceOf = () => null) {
       });
     }
     if ("cost" in data) {
-      const from = priceOf(old.cost);
-      const to = priceOf(data.cost);
+      const from = priceOf(old.cost, old.style);
+      const to = priceOf(data.cost, old.style);
       items.push({
         code,
         title,
@@ -131,4 +131,5 @@ export const ACTION_LABELS = {
   price: "Price changed",
   discontinued: "Discontinued",
   deleted_in_shopify: "Deleted in Shopify (skipped)",
+  deleted_from_shopify: "Deleted from Shopify by staff",
 };

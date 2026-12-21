@@ -131,6 +131,7 @@ const sortBy = (order) => (a, b) => {
  * @param {string}  [args.templateSuffix] product template, e.g. "premium-apparel"
  * @param {string[]} [args.sheetTags]     extra sheet columns as tags ("season: Winter")
  * @param {string}  [args.handle]         web address to use (default: title + style code)
+ * @param {string}  [args.newStatus]      Settings "New products start as": ACTIVE or DRAFT
  * @returns {{ input: object, isCreate: boolean, premiumSkuByOptions: Map }}
  *   premiumSkuByOptions: "Colour|Size" (as shown in Shopify) → Premium SKU, so the import can
  *   tell which Shopify variant is which (they all share the style code as SKU).
@@ -145,6 +146,7 @@ export function buildProductSetInput({
   templateSuffix = null,
   sheetTags = [],
   handle = null,
+  newStatus = "ACTIVE",
 }) {
   if (!style?.style) throw new Error("buildProductSetInput needs a style row");
   if (!variants?.length) throw new Error(`Style ${style.style} has no SKUs – fetch it from Premium first`);
@@ -233,7 +235,7 @@ export function buildProductSetInput({
     variants: variantInputs,
   };
 
-  // Sent on EVERY import, like Trends: title, handle, description, vendor, type, status, tags
+  // Sent on EVERY import, like Trends: title, handle, description, vendor, type, tags
   const title = productTitle(style, raw);
   const category = style.category || raw.category || "";
   Object.assign(input, {
@@ -242,9 +244,12 @@ export function buildProductSetInput({
     descriptionHtml: raw.html_description || "",
     vendor: VENDOR, // "Premium Apparel", like Trends' "TRENDS"; the real brand stays in our DB
     productType: category,
-    status: "ACTIVE", // like Trends (active unless the supplier removed it)
     tags: productTags({ style: style.style, category, sheetTags }),
   });
+  // Status (Farhan, 18 Dec 2026): only for NEW products, or a style coming back (removed by
+  // Premium, or re-uploaded after Remove = not IMPORTED yet). After that staff own Active/Draft.
+  if (isCreate || style.status !== "IMPORTED")
+    input.status = newStatus === "DRAFT" ? "DRAFT" : "ACTIVE";
 
   // First import only: photos, the premium.style lookup field and the template
   if (isCreate) {

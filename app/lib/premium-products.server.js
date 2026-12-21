@@ -1,7 +1,8 @@
 // F5: the row actions of the Premium styles page, like the Trends Products page:
 //   Store status (Active / Draft), Publish to Online Store, Remove from the list.
-// SAFETY: nothing here deletes a Shopify product. "Remove from list" first sets the product
-// to DRAFT (so it is hidden from customers) and then forgets the style in our database.
+// SAFETY: only deleteStylesFromShopify (below, Farhan's OK 18 Dec 2026, like Trends) deletes
+// Shopify products, and only after staff confirm it. "Remove from list" never deletes: it sets
+// the product to DRAFT (hidden from customers) and then forgets the style in our database.
 import prisma from "../db.server";
 import {
   gql,
@@ -10,6 +11,7 @@ import {
   throwUserErrors,
 } from "./premium-import.server.js";
 import { pickTrendsChannels } from "./premium-channels.js";
+import { encodeDetails } from "./premium-activity.js";
 
 // Shopify's status of each product: Map(productId → "ACTIVE" | "DRAFT" | "ARCHIVED").
 // A product that no longer exists is missing from the Map. Read-only.
@@ -186,4 +188,120 @@ export async function removeStylesFromList(admin, shop, styles) {
         : "") +
       ". Upload the code again to bring it back.",
   };
+}
+
+// Delete from Shopify (18 Dec 2026, Farhan's OK, like Trends' two delete buttons):
+//   keepInList = false → "Delete from Shopify + list": product deleted, style and SKUs forgotten.
+//   keepInList = true  → "Delete from Shopify only": product deleted, style stays as REMOVED
+//                        ("Deleted in Shopify"), so no timer re-creates it; upload the code
+//                        again to bring it back.
+// SAFETY: a product is deleted ONLY if its hidden premium.style field is this style (= made by
+// this app). Anything else is skipped and reported. Every run is written to Activity.
+export async function deleteStylesFromShopify(admin, shop, styles, { keepInList = false } = {}) {
+  const rows = await prisma.premiumStyle.findMany({
+    where: { shop, style: { in: styles } },
+    select: { style: true, shopifyProductId: true },
+  });
+  if (!rows.length) return { ok: false, message: "None of these styles is in the list." };
+
+  // Read-only check first: does each product exist, and is it really ours for this style?
+  const owner = new Map();
+  const ids = rows.map((r) => r.shopifyProductId).filter(Boolean);
+  for (let i = 0; i < ids.length; i += 100) {
+    const data = await gql(
+      admin,
+      `#graphql
+      query PremiumDeleteCheck($ids: [ID!]!) {
+        nodes(ids: $ids) {
+          ... on Product { id premiumStyle: metafield(namespace: "premium", key: "style") { value } }
+        }
+      }`,
+      { ids: ids.slice(i, i + 100) },
+    );
+    for (const n of data.nodes ?? [])
+      if (n?.id) owner.set(n.id, String(n.premiumStyle?.value ?? "").toUpperCase());
+  }
+
+  const done = []; // product deleted (or already gone)
+  const skipped = []; // { style, message }
+  const label = keepInList ? "Delete from Shopify only" : "Delete from Shopify + list";
+  for (const row of rows) {
+    const id = row.shopifyProductId;
+    if (!id || !owner.has(id)) {
+      done.push(row.style); // nothing in Shopify (never imported, or already deleted)
+      continue;
+    }
+    if (owner.get(id) !== row.style) {
+      skipped.push({
+        style: row.style,
+        message: "Not deleted: the Shopify product is not marked as this app's product for this style",
+      });
+      continue;
+    }
+    try {
+      const data = await gql(
+        admin,
+        `#graphql
+        mutation PremiumDeleteProduct($input: ProductDeleteInput!) {
+          productDelete(input: $input) { deletedProductId userErrors { field message } }
+        }`,
+        { input: { id } },
+      );
+      const errors = data.productDelete?.userErrors ?? [];
+      if (errors.length && !errors.every((e) => /does not exist|not found/i.test(e.message)))
+        throw new Error(errors.map((e) => e.message).join("; "));
+      done.push(row.style);
+    } catch (error) {
+      skipped.push({ style: row.style, message: `Not deleted: ${error.message}` });
+    }
+  }
+
+  if (done.length) {
+    if (keepInList) {
+      await prisma.$transaction([
+        prisma.premiumVariant.updateMany({
+          where: { shop, style: { in: done } },
+          data: { shopifyVariantId: null, inventoryItemId: null },
+        }),
+        prisma.premiumStyle.updateMany({
+          where: { shop, style: { in: done } },
+          data: {
+            status: "REMOVED",
+            shopifyProductId: null,
+            lastError: "Deleted from Shopify by staff – upload the code again to bring it back",
+          },
+        }),
+      ]);
+    } else {
+      await prisma.$transaction([
+        prisma.premiumVariant.deleteMany({ where: { shop, style: { in: done } } }),
+        prisma.premiumStyle.deleteMany({ where: { shop, style: { in: done } } }),
+      ]);
+    }
+  }
+
+  const message =
+    `${label}: ${done.length} deleted` +
+    (done.length ? ` (${done.slice(0, 15).join(", ")}${done.length > 15 ? ", …" : ""})` : "") +
+    (skipped.length ? ` · ${skipped.length} not deleted (${skipped.map((x) => x.style).join(", ")})` : "") +
+    (done.length && keepInList ? ". They stay in the list as Deleted in Shopify." : ".");
+  // Activity record (never fails the delete)
+  await prisma.premiumSyncLog
+    .create({
+      data: {
+        shop,
+        job: "import",
+        finishedAt: new Date(),
+        checked: rows.length,
+        updated: done.length,
+        failed: skipped.length,
+        message,
+        details: encodeDetails([
+          ...done.map((code) => ({ code, action: "deleted_from_shopify", status: "ok", message: label })),
+          ...skipped.map((x) => ({ code: x.style, action: "failed", status: "failed", message: x.message })),
+        ]),
+      },
+    })
+    .catch(() => {});
+  return { ok: skipped.length === 0, message };
 }

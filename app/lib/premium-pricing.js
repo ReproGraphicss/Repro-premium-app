@@ -37,3 +37,24 @@ export function calculatePrice(cost, rule = DEFAULT_RULE, percent = DEFAULT_PERC
 
   return (priceCents / 100).toFixed(2);
 }
+
+// Per-style markup (18 Dec 2026, like Trends' "individual markup"): a style's own percent wins,
+// otherwise the Settings percent. The Settings rule (markup or margin) is used for both.
+export function percentFor(stylePercent, settingsPercent) {
+  if (stylePercent !== null && stylePercent !== undefined && Number.isFinite(Number(stylePercent)))
+    return Number(stylePercent);
+  return settingsPercent ?? DEFAULT_PERCENT;
+}
+
+// Reads the "own markup" box from the styles page. Empty = use the Settings markup (null).
+// Returns { value } or { error } (shown to staff).
+export function parseStyleMarkup(raw, rule = DEFAULT_RULE) {
+  const text = String(raw ?? "").trim().replace(/%$/, "");
+  if (text === "") return { value: null };
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < 0 || value > 1000)
+    return { error: "Markup must be a number from 0% to 1000% (or empty to use Settings)." };
+  if (rule === "margin" && value >= 100)
+    return { error: "Margin must be less than 100% (or empty to use Settings)." };
+  return { value: Math.round(value * 100) / 100 };
+}

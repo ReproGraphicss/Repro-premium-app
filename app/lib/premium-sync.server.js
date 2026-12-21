@@ -19,7 +19,7 @@ import {
   resolveStockLocation,
 } from "./premium-import.server";
 import { planSync } from "./premium-sync.js";
-import { calculatePrice } from "./premium-pricing.js";
+import { calculatePrice, percentFor } from "./premium-pricing.js";
 import { STUCK_AFTER_MINUTES } from "./admin-format.js";
 
 const FEEDS = ["stock", "prices"];
@@ -201,8 +201,12 @@ export async function runPremiumSync(
     // Only imported styles have Shopify products to update
     const imported = await prisma.premiumStyle.findMany({
       where: { shop, status: "IMPORTED", shopifyProductId: { not: null } },
-      select: { style: true, shopifyProductId: true },
+      select: { style: true, shopifyProductId: true, markupPercent: true },
     });
+    // Per-style markup (like Trends' individual markup); missing = Settings markup
+    const percentByStyle = new Map(
+      imported.filter((s) => s.markupPercent != null).map((s) => [s.style, s.markupPercent]),
+    );
     // Products deleted in Shopify would make every later sync fail, so skip them and mark
     // their style REMOVED (not re-created by Import; re-upload the style to bring it back).
     const gone = await deletedInShopify(
@@ -261,6 +265,7 @@ export async function runPremiumSync(
         rule: settings?.pricingRule,
         percent: settings?.pricingPercent,
       },
+      percentByStyle,
       repriceAll,
       resendAll: full, // Full check: overwrite Shopify with Premium's numbers for every SKU
     });
@@ -329,12 +334,12 @@ export async function runPremiumSync(
     });
     // F6: what changed per SKU (old → new), for Activity's "View items" (never fails the run)
     const oldBySku = new Map(variants.map((v) => [v.sku, v]));
-    const priceOf = (cost) => {
+    const priceOf = (cost, style) => {
       try {
         return calculatePrice(
           cost,
           settings?.pricingRule ?? undefined,
-          settings?.pricingPercent ?? undefined,
+          percentFor(percentByStyle.get(style), settings?.pricingPercent ?? undefined),
         );
       } catch {
         return null;
@@ -377,4 +382,37 @@ export async function runPremiumSync(
   } finally {
     running.delete(shop);
   }
+}
+
+// Per-style markup (18 Dec 2026, like Trends saving an individual markup): re-sends the prices
+// of ONE imported style straight away with its own markup (or the Settings markup when cleared).
+// Only prices; stock is left to the normal sync. Returns { sent, skipped }.
+export async function repriceStyle(admin, shop, style) {
+  const row = await prisma.premiumStyle.findUnique({
+    where: { shop_style: { shop, style } },
+    select: { status: true, shopifyProductId: true, markupPercent: true },
+  });
+  if (!row?.shopifyProductId || row.status !== "IMPORTED") return { sent: 0, skipped: 0 };
+  const settings = await prisma.premiumSettings.findUnique({ where: { shop } });
+  const percent = percentFor(row.markupPercent, settings?.pricingPercent ?? undefined);
+  const variants = await prisma.premiumVariant.findMany({
+    where: { shop, style, removed: false, shopifyVariantId: { not: null } },
+    select: { shopifyVariantId: true, cost: true },
+  });
+  const items = [];
+  let skipped = 0;
+  for (const v of variants) {
+    try {
+      items.push({
+        variantId: v.shopifyVariantId,
+        cost: v.cost,
+        price: calculatePrice(v.cost, settings?.pricingRule ?? undefined, percent),
+      });
+    } catch {
+      skipped++; // bad cost: never send a $0 price
+    }
+  }
+  for (let i = 0; i < items.length; i += 250)
+    await updatePrices(admin, row.shopifyProductId, items.slice(i, i + 250));
+  return { sent: items.length, skipped };
 }

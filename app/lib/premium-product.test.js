@@ -80,7 +80,7 @@ test("second import (like Trends): keeps variant IDs, re-sends details, never ph
   assert.ok(input.variants.every((v) => v.id?.startsWith("gid://shopify/ProductVariant/")));
   // Re-sent on every import, like Trends
   assert.equal(input.title, "Test Tee");
-  assert.equal(input.status, "ACTIVE");
+  assert.equal(input.status, "ACTIVE"); // not IMPORTED yet (e.g. re-uploaded) → Settings status
   assert.equal(input.vendor, "Premium Apparel");
   assert.deepEqual(input.tags, [PREMIUM_TAG, "TEST1", "T-Shirts", "season: Winter"]);
   // First import only
@@ -237,4 +237,18 @@ test("self-repair: unlinked variants are linked by Colour + Size; hand-added one
   // the import's "variants this app doesn't manage" check still finds V4 and V5
   const ours = new Set(byOptions.values());
   assert.deepEqual(variants.filter((v) => !ours.has(v.sku)).map((v) => v.id), ["V4", "V5"]);
+});
+
+test("status (18 Dec 2026): Settings status for new/returning products, never changed after", () => {
+  const ids = rows.map((r, i) => ({ ...r, shopifyVariantId: `gid://shopify/ProductVariant/${i + 1}` }));
+  const existing = { ...style, shopifyProductId: "gid://shopify/Product/99" };
+  // New product: Settings choice
+  assert.equal(buildProductSetInput({ style, variants: rows, newStatus: "DRAFT" }).input.status, "DRAFT");
+  assert.equal(buildProductSetInput({ style, variants: rows }).input.status, "ACTIVE");
+  // Already imported: status not sent, staff's Active/Draft stays
+  const kept = buildProductSetInput({ style: { ...existing, status: "IMPORTED" }, variants: ids, newStatus: "DRAFT" });
+  assert.equal(kept.input.status, undefined);
+  // Coming back (removed by Premium → FETCHED again): Settings status again
+  const back = buildProductSetInput({ style: { ...existing, status: "FETCHED" }, variants: ids, newStatus: "DRAFT" });
+  assert.equal(back.input.status, "DRAFT");
 });

@@ -45,6 +45,7 @@ model PremiumSettings {
   templateSuffix    String?
   brandingReference String? // handle of the product whose branding Premium products copy (F2)
   publicationIds    String? // F4: ticked sales channels, JSON list of publication IDs (null = default)
+  newProductStatus  String  @default("ACTIVE") // status for NEW products only: ACTIVE or DRAFT (18 Dec 2026)
   shippingProfileId String? // F4: shipping profile products are moved into (null = leave as is)
 }
 
@@ -60,6 +61,7 @@ model PremiumStyle {
   status           String    @default("PENDING") // PENDING, FETCHED, IMPORTED, FAILED, REMOVED
   lastError        String?
   sheetTags        String? // extra sheet columns as tags, JSON list ("season: Winter"), like Trends
+  markupPercent    Float? // own markup % for this style (null = Settings markup), like Trends' individual markup
   shopifyProductId String?
   importedAt       DateTime?
   createdAt        DateTime  @default(now())

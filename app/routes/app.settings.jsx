@@ -128,6 +128,7 @@ export const loader = async ({ request }) => {
     },
     shipping,
     shippingProfileId: settings?.shippingProfileId ?? "",
+    newProductStatus: settings?.newProductStatus === "DRAFT" ? "DRAFT" : "ACTIVE",
     templates,
     brandingReference: settings?.brandingReference ?? "",
     branding,
@@ -321,6 +322,8 @@ export const action = async ({ request }) => {
           : null,
       publicationIds: JSON.stringify(publicationIds),
       shippingProfileId,
+      // 18 Dec 2026: status for NEW products only (after that staff own Active/Draft)
+      newProductStatus: form.get("newProductStatus") === "DRAFT" ? "DRAFT" : "ACTIVE",
     };
     const before = await prisma.premiumSettings.findUnique({ where: { shop } });
     await prisma.premiumSettings.upsert({
@@ -885,6 +888,28 @@ export default function SettingsPage() {
                             </s-badge>
                           </div>
                           <div className="pa-topic-card__body">
+                            <label className="pa-field">
+                              New products start as
+                              <select
+                                className="pa-input"
+                                name="newProductStatus"
+                                defaultValue={data.newProductStatus}
+                              >
+                                <option value="ACTIVE">
+                                  Active (visible in the store)
+                                </option>
+                                <option value="DRAFT">
+                                  Draft (hidden until staff set it Active)
+                                </option>
+                              </select>
+                              <small>
+                                Only for new products (and styles Premium brings
+                                back). After that the app never changes a
+                                product&apos;s status, so Active/Draft set by
+                                staff stays. Styles Premium removes still go to
+                                Draft.
+                              </small>
+                            </label>
                             <fieldset className="pa-field pa-market-fieldset">
                               <legend>Sales channels</legend>
                               <small>

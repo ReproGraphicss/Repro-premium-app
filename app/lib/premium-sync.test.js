@@ -93,3 +93,19 @@ test("repriceAll sends every imported price with the new markup (for Settings, l
   assert.deepEqual(plan.prices.map((p) => p.price), ["10.95", "10.95", "10.95"]);
   assert.deepEqual(plan.db, []); // costs didn't change
 });
+
+test("per-style markup: a style with its own % is priced with it, others use Settings", () => {
+  const v = (sku, style) => ({
+    sku, style, cost: 10, stock: 5, removed: false,
+    shopifyVariantId: `V-${sku}`, inventoryItemId: `I-${sku}`, shopifyProductId: `P-${style}`,
+  });
+  const plan = planSync({
+    variants: [v("A-1", "102"), v("B-1", "1301")],
+    pricing: { rule: "markup", percent: 40 },
+    percentByStyle: new Map([["102", 60]]),
+    repriceAll: true,
+  });
+  const price = Object.fromEntries(plan.prices.map((p) => [p.sku, p.price]));
+  assert.equal(price["A-1"], "16.00"); // 102: own 60%
+  assert.equal(price["B-1"], "14.00"); // 1301: Settings 40%
+});

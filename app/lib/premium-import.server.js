@@ -11,6 +11,7 @@
 //
 // The app never creates or changes locations (decided 27 Nov 2026: no new locations,
 // POS Pro or extra subscriptions on the live store). It only has read_locations.
+import { percentFor } from "./premium-pricing.js";
 import { randomUUID } from "node:crypto";
 import prisma from "../db.server";
 import {
@@ -507,6 +508,7 @@ async function importOneStyle(
     shippingProfileId,
     reference,
     candidates,
+    newStatus,
   },
 ) {
   const variants = await prisma.premiumVariant.findMany({
@@ -573,6 +575,7 @@ async function importOneStyle(
     templateSuffix,
     sheetTags,
     handle,
+    newStatus,
   });
   // A product imported before a template was chosen gets it once; a template staff picked stays.
   // F4, like Trends: the Settings template is applied on every import (staff changes are replaced)
@@ -867,13 +870,15 @@ export async function importStylesToShopify(admin, shop, onlyStyles = null) {
     try {
       const outcome = await importOneStyle(admin, shop, styleRow, {
         locationId,
-        pricing,
+        // Per-style markup (like Trends' individual markup); none = Settings markup
+        pricing: { ...pricing, percent: percentFor(styleRow.markupPercent, pricing.percent) },
         templateSuffix,
         themeFields,
         channelsPlan,
         shippingProfileId,
         reference,
         candidates,
+        newStatus: settings?.newProductStatus, // Settings: "New products start as"
       });
       result[outcome]++;
       // Keep the companion list current: a style created (or re-created after being deleted in
