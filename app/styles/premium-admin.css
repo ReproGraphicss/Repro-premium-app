@@ -2898,5 +2898,6 @@ body.pa-is-changing-page .pa-shell {
   .pa-pm__actions { grid-template-columns: minmax(0, 1fr); }
 }
 /* Settings Setup status tiles on phones: the OK badge was squeezed to "O." by a long area name */
-.pa-setup-tile__top > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.pa-setup-tile__top { flex-wrap: wrap; row-gap: 4px; }
+.pa-setup-tile__top > span:first-child { min-width: 0; overflow-wrap: normal; word-break: normal; }
 .pa-setup-tile__top .pa-badge-keep { flex: 0 0 auto; }

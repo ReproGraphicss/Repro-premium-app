@@ -301,6 +301,9 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   listed in Activity and their DB rows are not saved (re-sent next time). Phone check (375 px) of
   every page: OK except Settings Setup status badges (squeezed "O.") → wrapped in `.pa-badge-keep`;
   the compact-pop-up sticky footer rule broke the wide Details footer → limited to `.pa-modal--compact`.
+  **Verified 22 Dec 2026 after deploy:** Full check 14,449 SKUs, 0 failed, ~7 min (400 products,
+  20 per batch); Details pop-up footer OK; Setup status badges show "OK" (names then wrapped
+  mid-word → tile header now wraps the badge to its own line, not yet deployed).
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
