@@ -303,7 +303,15 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   the compact-pop-up sticky footer rule broke the wide Details footer → limited to `.pa-modal--compact`.
   **Verified 22 Dec 2026 after deploy:** Full check 14,449 SKUs, 0 failed, ~7 min (400 products,
   20 per batch); Details pop-up footer OK; Setup status badges show "OK" (names then wrapped
-  mid-word → tile header now wraps the badge to its own line, not yet deployed).
+  mid-word → tile header now wraps the badge to its own line; deployed e70c545, seen OK at 375 px).
+  **Second re-test 22 Dec 2026 (hosted, dev):** markup 40 → 41: prices sent for 13,803 SKUs, 0 failed
+  (~5 min), 101CVC $7.30 → $10.29 in Shopify, then set back to 40. Every page at 768 px and the
+  Details, Pricing, Delete and Check issues pop-ups at phone + tablet width fit. Fixed after it, not yet
+  deployed: Settings header badges wrapped ("Connect…" was cut at 768 px); reprice progress repeated in the
+  sticky Save bar; Save stays disabled from the save until the reprice ends; an old reprice message no
+  longer hides the next result; the second run showed 15,409 SKUs (one 960-SKU batch request reached the
+  server twice, harmless) → the finish message now uses the browser's count. Browser note: with size emulation, clicks/scroll don't reach the app
+  frame — open the pop-up at pane size, then resize. A hidden second tab doesn't load the app.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

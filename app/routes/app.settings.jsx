@@ -402,9 +402,10 @@ export default function SettingsPage() {
   const result = repriceResult ?? actionResult;
   const resultRef = useResultNotice(result);
   useEffect(() => {
+    // Every new click clears the last reprice message, or it would hide the new result
+    setRepriceResult(null);
     if (!actionResult?.reprice) return undefined;
     let cancelled = false;
-    setRepriceResult(null);
     runSyncBatches({
       mode: "reprice",
       onProgress: (state) => !cancelled && setReprice(state),
@@ -428,7 +429,9 @@ export default function SettingsPage() {
   const navigation = useNavigation();
   const [searchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "theme" ? "theme" : "general";
-  const busy = navigation.state === "submitting" || Boolean(reprice);
+  // Busy from the moment the save returns, not only once the first batch reports progress
+  const repricing = Boolean(reprice) || (Boolean(actionResult?.reprice) && !repriceResult);
+  const busy = navigation.state === "submitting" || repricing;
   const busyIntent = busy ? navigation.formData?.get("intent") : null;
 
   // Live price preview (browser only; the same maths the import uses)
@@ -571,9 +574,11 @@ export default function SettingsPage() {
               <h3>Setup status</h3>
               <p>Everything an import needs. Items marked Check need a look.</p>
             </div>
-            <s-badge tone={ready ? "success" : "warning"}>
-              {ready ? "Ready" : "Check the items marked"}
-            </s-badge>
+            <span className="pa-badge-keep">
+              <s-badge tone={ready ? "success" : "warning"}>
+                {ready ? "Ready" : "Check the items marked"}
+              </s-badge>
+            </span>
           </div>
           <div className="pa-card__body">
             <div className="pa-setup-grid">
@@ -615,7 +620,9 @@ export default function SettingsPage() {
                       into Shopify and on every sync.
                     </p>
                   </div>
-                  <s-badge tone={token.tone}>{token.label}</s-badge>
+                  <span className="pa-badge-keep">
+                    <s-badge tone={token.tone}>{token.label}</s-badge>
+                  </span>
                 </div>
                 <div className="pa-card__body">
                   <div className="pa-settings-groups">
@@ -999,6 +1006,13 @@ export default function SettingsPage() {
                         </section>
                       </div>
                       <div className="pa-settings-save">
+                        {/* The progress bar is at the top of the page; this bar is always visible */}
+                        {reprice ? (
+                          <span className="pa-settings-save__progress">
+                            Updating prices: {reprice.done} of {reprice.total}{" "}
+                            products – keep this page open
+                          </span>
+                        ) : null}
                         <s-button
                           type="submit"
                           variant="primary"
@@ -1092,9 +1106,11 @@ export default function SettingsPage() {
                   data.
                 </p>
               </div>
-              <s-badge tone={data.themeFields.ready ? "success" : "warning"}>
-                {data.themeFields.ready ? "Ready" : "Missing"}
-              </s-badge>
+              <span className="pa-badge-keep">
+                <s-badge tone={data.themeFields.ready ? "success" : "warning"}>
+                  {data.themeFields.ready ? "Ready" : "Missing"}
+                </s-badge>
+              </span>
             </div>
             <div className="pa-card__body">
               <div className="pa-guidance-item">

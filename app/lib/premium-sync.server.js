@@ -643,14 +643,18 @@ export async function finishSyncBatches(shop, logId, { stopped = false, totals =
   if (!log) return { ok: false, message: "Run not found." };
   const label = log.message?.startsWith("Markup reprice") ? "Markup reprice" : "Full check";
   const n = (v) => Number(v) || 0;
+  // The browser counts each batch once. The run's own counter can count a batch twice when the
+  // network re-sends a request (seen 22 Dec 2026: 15,409 instead of 14,449 SKUs).
+  const checked = totals.checked == null ? log.checked : n(totals.checked);
+  const updated = totals.checked == null ? log.updated : n(totals.stockSent) + n(totals.pricesSent);
   const message =
-    `${label}${stopped ? " (stopped)" : ""}: ${log.checked} SKUs checked · ` +
+    `${label}${stopped ? " (stopped)" : ""}: ${checked} SKUs checked · ` +
     `stock re-sent for ${n(totals.stockSent)} · prices for ${n(totals.pricesSent)} · ` +
     `${n(totals.stockChanged)} stock changes · ${n(totals.pricesChanged)} price changes · ${log.failed} failed`;
   if (!log.finishedAt)
     await prisma.premiumSyncLog.update({
       where: { id: log.id },
-      data: { finishedAt: new Date(), message },
+      data: { finishedAt: new Date(), message, checked, updated },
     });
   feedCache.delete(shop);
   return { ok: log.failed === 0 && !stopped, message };

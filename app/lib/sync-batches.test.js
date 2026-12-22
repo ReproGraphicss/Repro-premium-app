@@ -29,7 +29,7 @@ test("sends the styles in batches and passes the totals to finish", async () => 
   assert.equal(out.ok, true);
   const fin = calls.find((c) => c.intent === "syncFinish");
   assert.equal(fin.stopped, "0");
-  assert.deepEqual(JSON.parse(fin.totals), { stockSent: 30, pricesSent: 30, stockChanged: 3, pricesChanged: 0 });
+  assert.deepEqual(JSON.parse(fin.totals), { checked: 30, stockSent: 30, pricesSent: 30, stockChanged: 3, pricesChanged: 0 });
   assert.equal(seen.at(-1).done, 5);
 });
 
@@ -65,4 +65,22 @@ test("a batch where some products failed counts only those", async () => {
   assert.equal(out.ok, false);
   assert.equal(seen.at(-1).failedProducts, 1);
   assert.equal(seen.at(-1).checked, 7);
+});
+
+test("syncFinish gets the SKU count from the browser (each batch once)", async () => {
+  let finish;
+  await runSyncBatches({
+    mode: "reprice",
+    onProgress: () => {},
+    shouldStop: () => false,
+    post: async (f) => {
+      if (f.intent === "syncStart")
+        return { ok: true, logId: "1", label: "Markup reprice", batch: 1, styles: ["A", "B"] };
+      if (f.intent === "syncBatch") return { ok: true, failedProducts: 0, checked: 10, pricesSent: 9 };
+      finish = JSON.parse(f.totals);
+      return { ok: true, message: "done" };
+    },
+  });
+  assert.equal(finish.checked, 20);
+  assert.equal(finish.pricesSent, 18);
 });

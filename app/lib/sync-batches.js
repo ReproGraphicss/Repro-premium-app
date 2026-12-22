@@ -77,7 +77,7 @@ export async function runSyncBatches({ mode, onProgress, shouldStop, post = post
       mode,
       logId: start.logId,
       stopped: stopReason ? "1" : "0",
-      totals: JSON.stringify(totals),
+      totals: JSON.stringify({ ...totals, checked: state.checked }),
     });
     message = fin.message;
   } catch {

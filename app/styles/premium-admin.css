@@ -2639,8 +2639,10 @@ body.pa-is-changing-page .pa-shell {
   border: 1px solid var(--pa-border);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.96);
+  flex-wrap: wrap;
   box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.06);
 }
+.pa-settings-save__progress { margin-right: auto; color: #303030; font-size: 13px; font-weight: 600; }
 
 /* Tablet */
 @media (max-width: 900px) {
