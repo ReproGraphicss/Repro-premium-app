@@ -21,6 +21,7 @@ import {
   STYLE_METAFIELD,
   STYLE_METAFIELD_TYPE,
   linkVariantsByOptions,
+  planStock,
 } from "./premium-product.js";
 import { galleryChanged } from "./premium-jobs.js";
 import { PREMIUM_SKU_FIELD, productHandle } from "./premium-naming.js";
@@ -297,22 +298,33 @@ async function productSet(admin, input, productId) {
 
 // Every variant of a product, 250 per page (before 10 Dec 2026 only the first 250 were read
 // after saving, so variants 251+ of 5000/1717 never got their premium.sku and were not synced).
-async function allVariants(admin, productId) {
+// Also reads the stock level at our location: Shopify may already stock new variants by itself.
+async function allVariants(admin, productId, locationId) {
   const nodes = [];
   let after = null;
   do {
     const data = await gql(
       admin,
       `#graphql
-      query PremiumProductVariants($id: ID!, $first: Int!, $after: String) {
+      query PremiumProductVariants($id: ID!, $locationId: ID!, $first: Int!, $after: String) {
         product(id: $id) {
           variants(first: $first, after: $after) {
             pageInfo { hasNextPage endCursor }
-            nodes { id sku selectedOptions { name value } inventoryItem { id } }
+            nodes {
+              id
+              sku
+              selectedOptions { name value }
+              inventoryItem {
+                id
+                inventoryLevel(locationId: $locationId) {
+                  quantities(names: ["available"]) { quantity }
+                }
+              }
+            }
           }
         }
       }`,
-      { id: productId, first: MAX_VARIANTS_PER_PAGE, after },
+      { id: productId, locationId, first: MAX_VARIANTS_PER_PAGE, after },
     );
     const page = data.product?.variants;
     if (!page) break;
@@ -356,17 +368,18 @@ export async function setStock(admin, locationId, items) {
 }
 
 // Starts tracking stock at the stock location for a variant that isn't stocked there yet.
-async function activateStock(admin, locationId, inventoryItemId, available) {
+// No quantity here: Shopify refuses one when the item is already active; setStock sends it after.
+async function activateStock(admin, locationId, inventoryItemId) {
   const data = await gql(
     admin,
     `#graphql
-    mutation PremiumActivateStock($inventoryItemId: ID!, $locationId: ID!, $available: Int, $key: String!) {
-      inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId, available: $available)
+    mutation PremiumActivateStock($inventoryItemId: ID!, $locationId: ID!, $key: String!) {
+      inventoryActivate(inventoryItemId: $inventoryItemId, locationId: $locationId)
         @idempotent(key: $key) {
         userErrors { field message }
       }
     }`,
-    { inventoryItemId, locationId, available, key: randomUUID() },
+    { inventoryItemId, locationId, key: randomUUID() },
   );
   throwUserErrors(
     "Could not start tracking stock",
@@ -612,7 +625,7 @@ async function importOneStyle(
   }
 
   const product = await productSet(admin, input, existing?.id ?? null);
-  const shopifyVariants = await allVariants(admin, product.id);
+  const shopifyVariants = await allVariants(admin, product.id, locationId);
 
   // Every variant's SKU is the style code, so tell them apart by Colour + Size, then store
   // Premium's SKU in the hidden premium.sku field (the hourly sync and the next import use it).
@@ -635,29 +648,9 @@ async function importOneStyle(
 
   // On update, bring stock in line with Premium (create already set it in productSet).
   if (!isCreate) {
-    const levelBySku = new Map(
-      existing.variants.map((v) => [v.sku, v.available]),
-    );
-    const toSet = [];
-    for (const v of variants) {
-      const shopifyVariant = shopifyBySku.get(v.sku);
-      if (!shopifyVariant?.inventoryItem?.id) continue;
-      const quantity = v.removed ? 0 : Math.max(0, v.stock || 0);
-      const current = levelBySku.has(v.sku) ? levelBySku.get(v.sku) : null;
-      if (current === null) {
-        await activateStock(
-          admin,
-          locationId,
-          shopifyVariant.inventoryItem.id,
-          quantity,
-        ); // new variant or not stocked there yet
-      } else if (current !== quantity) {
-        toSet.push({
-          inventoryItemId: shopifyVariant.inventoryItem.id,
-          quantity,
-        });
-      }
-    }
+    const { toActivate, toSet } = planStock(variants, shopifyBySku);
+    for (const inventoryItemId of toActivate)
+      await activateStock(admin, locationId, inventoryItemId);
     if (toSet.length) await setStock(admin, locationId, toSet);
   }
 

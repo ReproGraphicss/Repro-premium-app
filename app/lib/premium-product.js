@@ -302,6 +302,27 @@ export function linkVariantsByOptions(shopifyVariants, premiumSkuByOptions) {
   return { variants, repaired };
 }
 
+/**
+ * Stock to send after an existing product was updated (23 Dec 2026). Uses the levels Shopify has
+ * AFTER saving: variants just added (2001CVC: 222 new ones) can already be stocked at 0 there.
+ * @param {object[]} variants      PremiumVariant rows
+ * @param {Map} shopifyBySku       Premium SKU → Shopify variant with inventoryItem.inventoryLevel
+ * @returns {{ toActivate: string[], toSet: object[] }}  not stocked yet / quantities to change
+ */
+export function planStock(variants, shopifyBySku) {
+  const toActivate = [];
+  const toSet = [];
+  for (const v of variants) {
+    const item = shopifyBySku.get(v.sku)?.inventoryItem;
+    if (!item?.id) continue;
+    const quantity = v.removed ? 0 : Math.max(0, v.stock || 0);
+    if (!item.inventoryLevel) toActivate.push(item.id);
+    const current = item.inventoryLevel?.quantities?.[0]?.quantity ?? 0;
+    if (current !== quantity) toSet.push({ inventoryItemId: item.id, quantity });
+  }
+  return { toActivate, toSet };
+}
+
 // The product gallery gets only Premium's general ("hero") photos, like the live AS Colour
 // products. Colour photos are linked per colour via custom.variant_images instead.
 // A style without hero photos falls back to the first photo of its first colour.

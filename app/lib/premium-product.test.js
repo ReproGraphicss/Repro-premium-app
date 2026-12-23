@@ -1,7 +1,7 @@
 // Run with:  node --test app/lib/premium-product.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildProductSetInput, PREMIUM_TAG, linkVariantsByOptions } from "./premium-product.js";
+import { buildProductSetInput, PREMIUM_TAG, linkVariantsByOptions, planStock } from "./premium-product.js";
 
 const raw = {
   style: "TEST1",
@@ -251,4 +251,15 @@ test("status (18 Dec 2026): Settings status for new/returning products, never ch
   // Coming back (removed by Premium → FETCHED again): Settings status again
   const back = buildProductSetInput({ style: { ...existing, status: "FETCHED" }, variants: ids, newStatus: "DRAFT" });
   assert.equal(back.input.status, "DRAFT");
+});
+
+test("stock: new variants Shopify already stocks are only set, not activated again (2001CVC)", () => {
+  const item = (id, level) => ({ inventoryItem: { id, inventoryLevel: level === null ? null : { quantities: [{ quantity: level }] } } });
+  const shopify = new Map([["NEW", item("i1", 0)], ["SAME", item("i2", 7)], ["NOTSTOCKED", item("i3", null)], ["GONE", item("i4", 5)]]);
+  const plan = planStock(
+    [{ sku: "NEW", stock: 12 }, { sku: "SAME", stock: 7 }, { sku: "NOTSTOCKED", stock: 3 }, { sku: "GONE", stock: 9, removed: true }, { sku: "UNKNOWN", stock: 1 }],
+    shopify,
+  );
+  assert.deepEqual(plan.toActivate, ["i3"]);
+  assert.deepEqual(plan.toSet, [{ inventoryItemId: "i1", quantity: 12 }, { inventoryItemId: "i3", quantity: 3 }, { inventoryItemId: "i4", quantity: 0 }]);
 });

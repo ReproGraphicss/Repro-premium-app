@@ -371,6 +371,13 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   **Swatches:** live lost 90 names since the dev copy (Royal, Maroon, Irish Green, shirt/collar/cuff colours;
   who/why unknown). `docs/premium-colour-codes-paste.txt` rebuilt (405 lines = those 90 + all missing colours of
   the 293 sellable styles). Farhan pastes it into the live theme.
+- **Re-test after deploy 3d058aa (23 Dec 2026, dev):** 2001CVC has its title, photos and 222 real SKUs (+6 old ones
+  discontinued, stock 0); 1301, 72800L, 790S have no supplier notes left; the catalog job runs on the new code; other
+  products follow with the daily refresh. 5000 (317 variants): the theme loads colours past variant 250 with sizes and photos.
+  **Bug found:** the first import of 2001CVC failed "Not allowed to set available quantity when the item is
+  already active at the location" (new variants on an EXISTING product: Shopify stocks them itself); the second import
+  passed. Fixed, NOT deployed yet: `allVariants` also reads the stock level after saving, `planStock`
+  (premium-product.js, test) decides, `inventoryActivate` is sent without a quantity, then `setStock`. 122 tests.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 
