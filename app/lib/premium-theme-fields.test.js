@@ -43,9 +43,9 @@ test("spec handle is premium-<style>, safe characters only", () => {
 });
 
 test("fit and weight are read from Premium's description (&nbsp; handled)", () => {
-  assert.deepEqual(descriptionFacts(raw), { fit: "Shaped Fit", weight: "156 g/m²" });
-  assert.deepEqual(descriptionFacts({ html_description: "<p><strong>Fit:&nbsp;</strong>Classic Fit</p>" }), { fit: "Classic Fit", weight: "" });
-  assert.deepEqual(descriptionFacts({}), { fit: "", weight: "" });
+  assert.deepEqual(descriptionFacts(raw), { fit: "Shaped Fit", weight: "156 g/m²", fabric: "60% Combed Ring Spun Cotton, 40% Recycled Polyester" });
+  assert.deepEqual(descriptionFacts({ html_description: "<p><strong>Fit:&nbsp;</strong>Classic Fit</p>" }), { fit: "Classic Fit", weight: "", fabric: "" });
+  assert.deepEqual(descriptionFacts({}), { fit: "", weight: "", fabric: "" });
 });
 
 test("features and sizes in Premium's order", () => {
@@ -97,4 +97,14 @@ test("existing Shopify files are found by file name, including the _<id> suffix"
   assert.equal(found.get(urls[0]), "F1");
   assert.equal(found.get(urls[1]), "F2");
   assert.equal(found.has(urls[2]), false); // WH_A1 is not WH_A10
+});
+
+test("labels on one line are read separately, and fill in a missing fabric (790S)", () => {
+  const raw = { fabric: "", html_description: "<p>Weight: 180g/m&sup2; Fabric: 100% Cotton Single Jersey Knit Size Range: XS, S Colours: Red</p>" };
+  assert.equal(paperQualityText(raw), "180g/m², 100% Cotton Single Jersey Knit");
+});
+
+test("a cap's thread count is not the weight; Premium's fabric codes are left out", () => {
+  assert.equal(paperQualityText({ fabric: "Cotton Twill", html_description: "<p>Fabric Weight: 108x58</p>" }), "Cotton Twill");
+  assert.equal(paperQualityText({ html_description: "<p>Fabric: EF1005 170gsm Interlock - Main Body</p>" }), "170gsm Interlock - Main Body");
 });

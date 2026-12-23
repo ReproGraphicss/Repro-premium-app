@@ -45,12 +45,19 @@ function htmlToText(html) {
 
 // "Fit:" and "Weight:" lines from Premium's html_description, e.g. "Shaped Fit", "156 g/m²"
 export function descriptionFacts(raw) {
-  const lines = htmlToText(raw?.html_description).split(/\n/).map((l) => l.trim()).filter(Boolean);
+  // Some descriptions have several facts on one line ("Weight: 180g/m² Fabric: … Colours: …",
+  // e.g. 790S). Only a line that itself starts with a label is split, so "Fabric Weight: 108x58"
+  // (the thread count of caps) is not taken for the weight.
+  const lines = htmlToText(raw?.html_description)
+    .split(/\n/)
+    .map((l) => l.trim())
+    .flatMap((l) => (/^(fit|weight|fabric)\s*:/i.test(l) ? l.split(/\s+(?=(?:fit|weight|fabric|size range|sizes|colours?)\s*:)/i) : [l]))
+    .filter(Boolean);
   const pick = (label) => {
     const line = lines.find((l) => l.toLowerCase().startsWith(label + ":"));
     return line ? line.slice(label.length + 1).trim() : "";
   };
-  return { fit: pick("fit"), weight: pick("weight") };
+  return { fit: pick("fit"), weight: pick("weight"), fabric: pick("fabric") };
 }
 
 // Premium features ("Rib binding\rShaped fit\rTear away label") → ["Rib binding", …]
@@ -77,8 +84,10 @@ export function sizeList(raw) {
 
 // Top line, like "180gsm, 100% combed cotton." → "156 g/m², 60% Combed Ring Spun Cotton, …"
 export function paperQualityText(raw) {
-  const { weight } = descriptionFacts(raw);
-  const fabric = String(raw?.fabric ?? "").trim();
+  const facts = descriptionFacts(raw);
+  const weight = facts.weight;
+  // Premium's own fabric field first; when it is empty, the "Fabric:" line of the description
+  const fabric = String(raw?.fabric ?? "").trim() || facts.fabric.replace(/\b(?:EF|ES|AK)\d{4}R?\s+(?:NEW\s+)?/g, ""); // without Premium's fabric codes
   return [weight, fabric].filter(Boolean).join(", ");
 }
 

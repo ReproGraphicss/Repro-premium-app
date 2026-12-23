@@ -306,12 +306,71 @@ read-only, never touch Trends, no Premium orders, no secrets in code/chat, no `d
   mid-word → tile header now wraps the badge to its own line; deployed e70c545, seen OK at 375 px).
   **Second re-test 22 Dec 2026 (hosted, dev):** markup 40 → 41: prices sent for 13,803 SKUs, 0 failed
   (~5 min), 101CVC $7.30 → $10.29 in Shopify, then set back to 40. Every page at 768 px and the
-  Details, Pricing, Delete and Check issues pop-ups at phone + tablet width fit. Fixed after it, not yet
-  deployed: Settings header badges wrapped ("Connect…" was cut at 768 px); reprice progress repeated in the
+  Details, Pricing, Delete and Check issues pop-ups at phone + tablet width fit. Fixed after it,
+  deployed f7da229 and verified the same day (14,449 SKUs, 0 failed): Settings header badges wrapped ("Connect…" was cut at 768 px); reprice progress repeated in the
   sticky Save bar; Save stays disabled from the save until the reprice ends; an old reprice message no
   longer hides the next result; the second run showed 15,409 SKUs (one 960-SKU batch request reached the
   server twice, harmless) → the finish message now uses the browser's count. Browser note: with size emulation, clicks/scroll don't reach the app
   frame — open the pop-up at pane size, then resize. A hidden second tab doesn't load the app.
+- **Decided by Farhan (22 Dec 2026): new products are always ACTIVE.** Settings "New products start as"
+  stays on Active (dev and live); the Draft option is not used, so its checklist test is not needed.
+- **Decided by Farhan (22 Dec 2026): ONE Shopify app, like Trends.** Go live with the existing app
+  `repro-premium-app` (already on Hostinger); do NOT create a second "production app". This replaces
+  H6 below and README step 7. Trends' two toml files have the same client_id = one app. Shopify docs:
+  `shopify app dev` changes the URL only on the chosen dev store. Shopify rule: a custom app installed on
+  a store OUTSIDE its organisation needs an IP allowlist (Dev Dashboard → app → Settings; apps
+  created after 20 Nov 2026 now, every custom app from 1 Jan 2027).
+- **Go-live checks (22 Dec 2026, read-only):** the live store is not listed in the app's organisation
+  (only the dev store is), so the IP allowlist is needed before install. Hostinger's address towards
+  Shopify = `2a02:4780:6:1863:0:dfc:89d4:1` (Shopify's 30-day test: all hosted requests use it; the only
+  other address is a home connection, local runs). If Hostinger ever changes it, every sync fails with
+  403 → update the list. **IP allowlist ON since 22 Dec 2026** (Farhan saved it with a passkey; that
+  address only); after it: Sync now 14,449 SKUs and import of 101CVC, 0 failed. Distribution method not chosen yet (permanent choice). Live store: plan Basic,
+  `myshopifyDomain` = `chydbh-g0.myshopify.com` (admin handle repro-graphics-4). Shopify warning
+  "Market-driven shipping update required": live store has it OFF, and we use the General profile (app
+  touches no shipping), so not a blocker; TODO copy Trends' `shipping-compatibility.server.js` check
+  before 1 Jul 2027.
+- **Go-live blocker (22 Dec 2026):** choosing Custom distribution needs Shopify's identity check of the
+  PARTNER organisation (249442936): photo ID + selfie by owner/admin. **Farhan does not want to give
+  documents: never push for it.** Trends is a custom app from the agency's account (Webskitters), so that
+  check was on their side. Route without it (Shopify docs): an app created in the live store's OWN
+  organisation (215377043) needs no distribution method and no IP allowlist, installed from its
+  "Installs" card. That means a second registration of the same code; Hostinger holds one app's keys, so
+  the dev store would then use `shopify app dev`. Farhan has not decided yet.
+- **Farhan (22 Dec 2026) finds a second app confusing and wants the Trends way.** Public (App Store)
+  distribution needs the SAME identity check, plus Shopify's review and a one-time US$19. Shopify's Partner Health also gates
+  "releasing app versions" once enforced. Suggested: Repro's owner (owner/admin of 249442936) does the check;
+  fallback = register in the live store's organisation.
+- **At the end (after go-live), asked by Farhan:** update the "Premium App Code Guide"
+  (https://claude.ai/artifact/HbLZC3mtLvgoQK47nM1EaA, from 28 Nov 2026) into the full story of the
+  project, start to finish, explaining each part, so Farhan can check and learn the code. That page is currently PUBLIC.
+- **Full check before go-live (23 Dec 2026), part 1 (no sign-in needed):** 113 tests, lint and build OK;
+  hosted /health OK, cron GET 405 / no secret 401. `docs/premium-can-sell.xlsx` (INTERNAL, shows cost, never
+  commit): 293 styles can be sold, 198 left out; 55 would be priced above Premium's RRP at 40%. Fields filled
+  from Premium for those 293: sizes, turnaround, category, a main photo 293; full description 292; spec
+  fabric 250; top line 228; short description 226; size guide 179; every colour with photos 272.
+  Found (1 and 2 fixed in part 2 below): (1) Premium's feed has "2001CVC" (37 colours, 222 SKUs) AND "2001CVC<tab>" (1 colour,
+  no title); `getCatalogue` trims the code, so the bad entry overwrites the good one: that is why 2001CVC
+  looked broken. (2) Descriptions with Premium's own text: RRP heading (ACCENT28L, Powershuttle, Subterra216),
+  link to premiumcatalogue.co.nz (72800L), "Case Packs" (28 styles). (3) Live swatch list now has 442 names
+  (532 on 2 Dec); the paste file was not added; 45 of the 65 colours of the first 5 styles would be grey,
+  incl. Royal, Maroon, Irish Green, Super Pink, White Grey, which are not in the paste file.
+- **Full check part 2 (23 Dec 2026, signed in, dev):** jobs OK: 148 runs in 24 h, 1 failed (catalog 1:07 pm,
+  Shopify 403 Forbidden; every other run before and after passed, so not a permanent IP change; cause unknown,
+  watch for repeats). Product pages in tees-polos checked (101CVC, 1301, 5000 in detail; fields of 102, 790S,
+  ACCENT28L, 72800L): colour photos, price, size guide, Print/Embroidery, Specifications, companions OK; no
+  sideways scroll at 375 px. The template does not show the full description, but Google's description text uses
+  it. 711 is not in the dev store (deleted in the 21 Dec delete test). Premium's own photo files C1/D1 of 101CVC
+  Charcoal Heather show a green top (their mistake).
+  **Fixed in code, NOT deployed yet:** new `premium-catalogue.js` (+tests), used by `getCatalogue`:
+  `catalogueByStyle` keeps the fuller copy of a doubled style (2001CVC → 37 colours); `cleanSupplierText` /
+  `cleanFeatures` take out RRP, case packs, clearance / discontinued / no-returns / old offer notes and links
+  (59 descriptions). `descriptionFacts` also reads labels sharing one line and a missing fabric (790S). 121 tests.
+  The daily refresh applies it to existing products. Verify after deploy: fetch + import 2001CVC, 1301 without
+  "Case Packs", 72800L.
+  **Swatches:** live lost 90 names since the dev copy (Royal, Maroon, Irish Green, shirt/collar/cuff colours;
+  who/why unknown). `docs/premium-colour-codes-paste.txt` rebuilt (405 lines = those 90 + all missing colours of
+  the 293 sellable styles). Farhan pastes it into the live theme.
 - **Catalog "Nothing to do" runs are now logged** (Trends logs every timer run): a finished
   PremiumSyncLog row, job catalog, checked 0.
 

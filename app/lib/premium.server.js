@@ -5,6 +5,7 @@
 // SAFETY: this file only sends GET requests. Premium's write endpoints
 // (for example POST /v1/orders) place REAL orders, so premiumGet() refuses anything else.
 import prisma from "../db.server";
+import { catalogueByStyle } from "./premium-catalogue.js";
 import {
   resolvePremiumToken,
   tokenFingerprint,
@@ -136,11 +137,8 @@ export async function getCatalogue({ token = null, fresh = false } = {}) {
     );
   }
 
-  const byStyle = new Map();
-  for (const product of data.products) {
-    if (product?.style)
-      byStyle.set(String(product.style).trim().toUpperCase(), product);
-  }
+  // Picks the full copy when a style is listed twice, and removes supplier notes from the text
+  const byStyle = catalogueByStyle(data.products);
   catalogueCache.clear(); // only keep the latest token's catalogue in memory
   catalogueCache.set(key, { at: Date.now(), byStyle });
   return byStyle;
